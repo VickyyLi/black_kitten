@@ -1,0 +1,9 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>小黑的两份工 · 动态分镜</title><link rel="stylesheet" href="style.css">
+<main><header><small>小黑动画手记</small><h1>小黑的两份工</h1><p>一只爪子扶纸，一只爪子提笔。写完才轮到那枚红爪印。</p></header>
+<section class="solo"><article><div class="tag">工作动作试镜</div><h2>写字盖章与敲键盘</h2><div class="stage"><canvas aria-label="小黑写下黑色短笔迹，完工后盖爪印；另一份工作是敲键盘"></canvas></div><p>看笔尖：落下才留痕，抬起就断开。自动示范会提前模拟完工，方便看盖章；点「＋ 开工」接管后，持续工作时才会每隔约 1～3 分钟换一次纸或电脑。</p></article></section>
+<section class="panel"><div class="status"><b id="phase"></b><span id="readout"></span></div><div class="row"><button id="play">暂停</button><button id="step">逐帧 +1</button><button id="replay">从头看</button><label>速度 <select id="speed"><option value="1">1×</option><option value=".5">0.5×</option><option value=".25">0.25×</option></select></label><button id="zoom">放大 2×</button></div>
+<div class="row sim"><small>模拟任务</small><button id="start">＋ 开工</button><button id="finish">✓ 完工一项</button><button id="catch">试试抓现行</button><span id="queue"></span></div></section>
+<section class="panel"><div class="row" id="tryGifs"><b>原 GIF 点播</b></div><p>点一个表情，看小黑从坐姿起步，播完一圈再坐回来。可以慢放，也可以逐帧看。</p><div class="row sim" id="tryMoves"><small>其他小动作</small></div></section>
+<footer>初次播放为自动示范。可随时接管任务，也可以轻点小黑逗他。此页不读取真实任务，不改变桌宠。</footer></main>
+<script src="stickers/clips.js"></script><script src="stickers/startle.js"></script><script src="rig.js"></script><script src="motion.js"></script><script src="pose-player.js"></script><script src="story.js"></script></html>

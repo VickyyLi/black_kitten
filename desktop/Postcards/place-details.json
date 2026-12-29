@@ -1,0 +1,126 @@
+{
+  "version": 1,
+  "places": [
+    {
+      "id": "kaminarimon",
+      "walkPin": 1,
+      "label": "雷门",
+      "type": "temple",
+      "country": "JP",
+      "cities": [
+        "东京",
+        "東京",
+        "Tokyo",
+        "東京都",
+        "东京都",
+        "台東区",
+        "台东区",
+        "Taitō",
+        "Taito City",
+        "Taito-ku"
+      ],
+      "detail": "浅草寺入口雷门的大红灯笼；灯笼底部有龙形雕刻。",
+      "source": "https://www.gotokyo.org/en/spot/14/index.html",
+      "pins": [
+        {
+          "identifiers": [
+            "wikipedia:en:871044",
+            "wikidata:Q615183"
+          ],
+          "names": [
+            "浅草寺",
+            "淺草寺",
+            "Sensō-ji",
+            "Sensōji Temple",
+            "Sensoji",
+            "Senso-ji Temple",
+            "Kinryū-zan Sensō-ji"
+          ],
+          "lat": 35.71472222,
+          "lon": 139.79675
+        },
+        {
+          "identifiers": [
+            "wikipedia:en:16184198",
+            "wikidata:Q2378708"
+          ],
+          "names": [
+            "雷门",
+            "雷門",
+            "Kaminarimon",
+            "Kaminarimon Gate",
+            "風雷神門",
+            "Kaminarimon Gate (Senso-ji)"
+          ],
+          "lat": 35.71111111,
+          "lon": 139.79638889
+        }
+      ]
+    },
+    {
+      "id": "kofu-moat",
+      "label": "武田氏馆遗址",
+      "type": "historic",
+      "country": "JP",
+      "cities": [
+        "甲府",
+        "甲府市",
+        "Kōfu",
+        "Kofu City",
+        "Kofu-shi"
+      ],
+      "detail": "馆址保留城壕、土垒和土桥；不假定城壕有水或天守仍在。",
+      "source": "https://www.pref.yamanashi.jp/maizou-bnk/isekiten/isekitendigitalmuseum2021/17sisekitakedasiyakataato.html",
+      "pins": [
+        {
+          "identifiers": [
+            "wikipedia:en:50596202",
+            "wikidata:Q11637200"
+          ],
+          "names": [
+            "Tsutsujigasaki Castle",
+            "Tsutsujigasaki Yakata",
+            "躑躅ヶ崎館",
+            "躑躅ケ崎館",
+            "躑躅が崎館跡",
+            "武田氏館跡",
+            "武田氏馆遗址"
+          ],
+          "lat": 35.68666667,
+          "lon": 138.5775
+        }
+      ]
+    },
+    {
+      "id": "lavaur-jacquemart",
+      "label": "圣阿兰主教座堂",
+      "type": "church",
+      "country": "FR",
+      "cities": [
+        "Lavaur",
+        "拉沃尔",
+        "拉沃爾"
+      ],
+      "detail": "塔楼有举锤击钟的报时木人 Jacquemart。",
+      "source": "https://www.ville-lavaur.fr/votre-ville/visiter-lavaur/la-cathedrale-saint-alain/",
+      "pins": [
+        {
+          "identifiers": [
+            "wikipedia:en:6661901",
+            "wikidata:Q1349239"
+          ],
+          "names": [
+            "Lavaur Cathedral",
+            "Cathédrale Saint-Alain",
+            "Cathédrale Saint-Alain de Lavaur",
+            "Saint-Alain Cathedral",
+            "圣阿兰主教座堂",
+            "圣阿兰大教堂"
+          ],
+          "lat": 43.69916667,
+          "lon": 1.82166667
+        }
+      ]
+    }
+  ]
+}
