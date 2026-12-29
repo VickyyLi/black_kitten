@@ -4,7 +4,7 @@
 
 Codex 开工时，小黑会摊开纸笔、敲起键盘。任务完成，它就盖个爪印。桌面上只留六个常用按钮，想看任务进度时，点一下 **工作台** 就能回到值班室。
 
-[下载源码 ZIP](https://github.com/chenmzh/black_kitten/archive/refs/heads/main.zip) · [快速开始](#快速开始) · [构建 Mac 桌宠](#构建-mac-桌宠) · [接入 Codex](#接入-codex) · [选歌与播放](#选歌与播放) · [旅行与来信](#旅行与来信)
+[下载源码 ZIP](https://github.com/VickyyLi/black_kitten/archive/refs/heads/main.zip) · [快速开始](#快速开始) · [构建 Mac 桌宠](#构建-mac-桌宠) · [接入 Codex](#接入-codex) · [选歌与播放](#选歌与播放) · [旅行与来信](#旅行与来信)
 
 ![小黑值班室的模拟模式，左侧是窗边的小黑，右侧是任务簿和小黑电台，下方是动作放映室](docs/preview.png)
 
@@ -18,7 +18,7 @@ Codex 开工时，小黑会摊开纸笔、敲起键盘。任务完成，它就�
 | 在浏览器里跟随本机任务 | Mac 双击 [启动值班室.command](启动值班室.command) | Python 3.9 或更高版本 |
 | 让小黑常驻桌面、出游寄信、播放 Apple Music 资料库 | 打开构建后的 `值班小猫.app` | macOS 26 或更高版本 |
 
-**源码 ZIP 不含已编译的 App。** 已有 `xiaohei-macos-arm64.zip` 的 Apple 芯片 Mac 用户可以直接解压，把「值班小猫.app」移到「应用程序」后打开。
+**源码 ZIP 不含已编译的 App。** [v3.0 发布页](https://github.com/VickyyLi/black_kitten/releases/tag/v3.0) 提供 Apple 芯片版 `xiaohei-macos-arm64.zip`。解压后可将「值班小猫.app」移到「应用程序」打开。要使用下文介绍的 3.3.0 桌宠功能，可按以下步骤从源码构建。
 
 ### 构建 Mac 桌宠
 
