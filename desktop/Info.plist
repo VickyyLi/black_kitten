@@ -16,6 +16,8 @@
 	<string>3.0</string>
 	<key>CFBundleVersion</key>
 	<string>3</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>仅在你点击播放、暂停或切歌时控制 Mac 上的音乐应用。</string>
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSHighResolutionCapable</key>

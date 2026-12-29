@@ -1,9 +1,118 @@
-<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>小黑的两份工 · 动态分镜</title><link rel="stylesheet" href="style.css">
-<main><header><small>小黑动画手记</small><h1>小黑的两份工</h1><p>一只爪子扶纸，一只爪子提笔。写完才轮到那枚红爪印。</p></header>
-<section class="solo"><article><div class="tag">工作动作试镜</div><h2>写字盖章与敲键盘</h2><div class="stage"><canvas aria-label="小黑写下黑色短笔迹，完工后盖爪印；另一份工作是敲键盘"></canvas></div><p>看笔尖：落下才留痕，抬起就断开。自动示范会提前模拟完工，方便看盖章；点「＋ 开工」接管后，持续工作时才会每隔约 1～3 分钟换一次纸或电脑。</p></article></section>
-<section class="panel"><div class="status"><b id="phase"></b><span id="readout"></span></div><div class="row"><button id="play">暂停</button><button id="step">逐帧 +1</button><button id="replay">从头看</button><label>速度 <select id="speed"><option value="1">1×</option><option value=".5">0.5×</option><option value=".25">0.25×</option></select></label><button id="zoom">放大 2×</button></div>
-<div class="row sim"><small>模拟任务</small><button id="start">＋ 开工</button><button id="finish">✓ 完工一项</button><button id="catch">试试抓现行</button><span id="queue"></span></div></section>
-<section class="panel"><div class="row" id="tryGifs"><b>原 GIF 点播</b></div><p>点一个表情，看小黑从坐姿起步，播完一圈再坐回来。可以慢放，也可以逐帧看。</p><div class="row sim" id="tryMoves"><small>其他小动作</small></div></section>
-<footer>初次播放为自动示范。可随时接管任务，也可以轻点小黑逗他。此页不读取真实任务，不改变桌宠。</footer></main>
-<script src="stickers/clips.js"></script><script src="stickers/startle.js"></script><script src="rig.js"></script><script src="motion.js"></script><script src="pose-player.js"></script><script src="story.js"></script></html>
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>小黑值班室 · 桌宠工作台</title>
+<link rel="icon" href="desktop/Hei/taskball.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+ <symbol id="paw" viewBox="0 0 32 32"><g fill="currentColor" stroke="none"><ellipse cx="5" cy="13" rx="3.4" ry="4.7" transform="rotate(-24 5 13)"/><ellipse cx="12" cy="7" rx="3.4" ry="4.8"/><ellipse cx="21" cy="7" rx="3.4" ry="4.8"/><ellipse cx="27" cy="13" rx="3.4" ry="4.7" transform="rotate(24 27 13)"/><path d="M7 21Q16 6 25 21C30 29 24 31 19 29Q16 28 13 29C7 31 2 28 7 21Z"/></g></symbol>
+ <symbol id="settings" viewBox="0 0 24 24"><path d="M3 7h4m5 0h9M3 17h10m5 0h3"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></symbol>
+ <symbol id="moon" viewBox="0 0 24 24"><path d="M20.5 14a9 9 0 0 1-10.6-11A9.2 9.2 0 1 0 20.5 14Z"/><path d="M17 3v6m-3-3h6"/></symbol>
+ <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1m0-14-1 1M6 18l-1 1"/></symbol>
+ <symbol id="expand" viewBox="0 0 24 24"><path d="M4 10V4h6m4 0h6v6M4 14v6h6m4 0h6v-6"/></symbol>
+ <symbol id="pause" viewBox="0 0 24 24"><path d="M8 6v12m8-12v12" stroke-width="4"/></symbol>
+ <symbol id="go" viewBox="0 0 24 24"><path d="M7 4l12 8-12 8Z" fill="currentColor"/></symbol>
+ <symbol id="skip" viewBox="0 0 24 24"><path d="M5 5l10 7-10 7Zm14 0v14"/></symbol>
+ <symbol id="again" viewBox="0 0 24 24"><path d="M4 10a8.2 8.2 0 1 1 1 7M4 4v6h6"/></symbol>
+ <symbol id="book" viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="17" rx="3"/><rect x="9" y="2" width="6" height="4" rx="1.5" fill="var(--card)"/><path d="M9 11h6m-6 5h4"/></symbol>
+ <symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+ <symbol id="check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+ <symbol id="ear" viewBox="0 0 24 24"><path d="M3 15v-3a9 9 0 0 1 18 0v3"/><rect x="3" y="12" width="5" height="9" rx="2"/><rect x="16" y="12" width="5" height="9" rx="2"/></symbol>
+ <symbol id="heart" viewBox="0 0 24 24"><path d="M12 21 3.5 12A5.4 5.4 0 0 1 12 5.4 5.4 5.4 0 0 1 20.5 12Z"/></symbol>
+ <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+ <symbol id="x" viewBox="0 0 24 24"><path d="M5 5l14 14M5 19 19 5"/></symbol>
+ <symbol id="eye" viewBox="0 0 24 24"><path d="M2 12q10-15 20 0Q12 27 2 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+ <symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+</svg>
+<main>
+ <header>
+  <div class="brand"><span><svg><use href="#paw"/></svg></span><h1>小黑值班室</h1></div>
+  <div class="tools">
+   <time id="clock"></time>
+   <button class="icon" id="theme" title="切换到夜间模式" aria-label="切换到夜间模式"><svg><use href="#moon"/></svg></button>
+   <button id="settingsButton"><svg><use href="#settings"/></svg>偏好设置</button>
+  </div>
+ </header>
+ <div class="workspace">
+  <section id="studio" class="card" aria-label="小黑动画">
+   <div class="stage">
+    <span id="mode"><i></i><span>自动示范</span></span>
+    <button id="zoom" class="icon" title="放大" aria-label="放大"><svg><use href="#expand"/></svg></button>
+    <canvas tabindex="0" role="button" aria-label="摸摸小黑"></canvas>
+   </div>
+   <div class="transport">
+    <button id="play" class="icon" title="暂停" aria-label="暂停"><svg><use href="#pause"/></svg></button>
+    <button id="step" class="icon" title="逐帧 +1" aria-label="逐帧 +1"><svg><use href="#skip"/></svg></button>
+    <button id="replay" class="icon" title="从头看" aria-label="从头看"><svg><use href="#again"/></svg></button>
+    <label class="choice"><select id="speed" aria-label="播放速度"><option value="1">1×</option><option value=".5">0.5×</option><option value=".25">0.25×</option></select><svg><use href="#down"/></svg></label>
+    <b id="phase"></b><span id="readout"><span class="sr-only" id="modeText"></span><span id="clockTime"></span></span>
+   </div>
+  </section>
+  <aside>
+   <section class="card tasks">
+    <div class="heading">
+     <h2><svg><use href="#book"/></svg>任务簿</h2>
+     <div class="segmented"><button id="demo" aria-pressed="true">模拟</button><button id="live" aria-pressed="false">本机</button></div>
+    </div>
+    <div id="queue" aria-live="polite">
+     <div><span>进行中</span> <span class="sr-only" id="queueIDs"></span><strong id="busyCount">0</strong></div>
+     <div><span>已完成</span> <strong id="doneCount">0</strong></div>
+    </div>
+    <div id="simulate"><button id="start"><svg><use href="#plus"/></svg>开工</button><button id="finish"><svg><use href="#check"/></svg>完工一项</button></div>
+    <div id="connection" hidden>
+     <label class="choice"><select id="filter" aria-label="任务来源"><option value="">全部来源</option></select><svg><use href="#down"/></svg></label>
+     <button id="guide">接入说明</button>
+    </div>
+    <div id="jobs"></div>
+   </section>
+   <section class="card songs">
+    <div class="heading">
+     <h2><svg><use href="#ear"/></svg>耳机歌签</h2>
+     <button id="nextSong"><svg><use href="#again"/></svg>换一首</button>
+    </div>
+    <div class="track">
+     <div class="album" aria-hidden="true"><div></div></div>
+     <div class="song-info"><strong id="song"></strong><span id="artist"></span></div>
+     <button id="like" class="icon" aria-label="喜欢这首" title="喜欢这首" aria-pressed="false"><svg><use href="#heart"/></svg></button>
+    </div>
+    <div class="destination">
+     <label class="choice"><select id="music" aria-label="音乐平台"><option value="apple">Apple Music</option><option value="bili">哔哩哔哩</option><option value="netease">网易云音乐</option></select><svg><use href="#down"/></svg></label>
+     <a id="openSong" target="_blank" rel="noopener noreferrer"><span>去搜索</span><svg><use href="#arrow"/></svg></a>
+    </div>
+   </section>
+  </aside>
+ </div>
+ <section class="card moves">
+  <div class="heading">
+   <h2><svg><use href="#paw"/></svg>动作放映室</h2>
+   <div class="segmented"><button id="gifs" aria-pressed="true">原版表情</button><button id="extras" aria-pressed="false">小动作</button></div>
+   <button id="catch"><svg><use href="#eye"/></svg>抓现行</button>
+  </div>
+  <div id="tryGifs" class="posters"></div>
+  <div id="tryMoves" class="posters" hidden></div>
+ </section>
+ <footer>轻点小黑和它互动<span>·</span>模拟模式不会读取或修改真实任务</footer>
+</main>
+<dialog id="prefs">
+ <div class="heading"><h2>偏好设置</h2><button id="close" class="icon" aria-label="关闭"><svg><use href="#x"/></svg></button></div>
+ <label>场景外观<select id="appearance"><option value="day">日间</option><option value="night">夜间</option><option value="auto">跟随系统</option></select></label>
+ <label>音乐平台<select id="player"></select></label>
+ <label>本机任务来源<select id="provider"></select></label>
+ <details id="instructions"><summary>如何接入本机任务？</summary>
+  <p>在仓库目录运行以下命令，打开终端显示的地址，选择「本机」。</p>
+  <code>python3 desktop/preview.py</code>
+  <p>在另一终端通过包装命令运行一次任务，例如</p>
+  <code>python3 desktop/desk_event.py --source agy --run agy</code>
+  <p>Codex、Claude Code 等可按 README 配置逐轮事件。本机模式只读任务状态。切换到模拟模式即可点播动作。</p>
+ </details>
+ <p>偏好和红心只保存在本浏览器。歌签会打开所选平台，不会打断当前播放。</p>
+</dialog>
+<script src="stickers/clips.js"></script><script src="stickers/startle.js"></script>
+<script src="rig.js"></script><script src="motion.js"></script><script src="pose-player.js"></script>
+<script src="story.js"></script>
+</body>
+</html>

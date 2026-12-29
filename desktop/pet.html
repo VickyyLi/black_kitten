@@ -15,15 +15,7 @@ window.pet={
   else{if(actor.dataset.traveled==='yes'){s.hover=0;poke();actor.animate([{transform:'translate(100%,0)'},{transform:'none'}],{duration:460,easing:'ease-out'})}}
   actor.dataset.traveled=away?'yes':'no'
  },
- tasks(ids,finished){
-  if(s.earSession&&(finished||ids.some(id=>!s.active.includes(id))))stopHeadphones();
-  if(s.breakScene&&(finished||!ids.some(id=>s.active.includes(id))))endBreak(false);
-  if(s.startle&&(finished||!ids.some(id=>s.startle.ids.includes(id))))s.startle=null;
-  if((ids.length||finished)&&(s.woke===null||s.rest!==null)){s.woke=s.t;s.rest=null}
-  if(!ids.length&&(s.active.length||finished))keepAwake();
-  s.active=ids;
-  if(finished>0){s.done+=finished;if(s.end===null){s.end=s.t;finished--}s.pending+=finished}
- },
+ tasks:syncTasks,
  input(type,x){
   if(type==='hover'){s.hover=1;s.pointer=clamp(x,-1,1)}
   else if(type==='exit'){s.hover=0}

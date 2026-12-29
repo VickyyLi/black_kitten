@@ -223,3 +223,14 @@ function tick(dt){
  }
 }
 function advance(d){while(d>1e-8){let step=Math.min(d,1/60);tick(step);d-=step}}
+
+// Desktop and local web view consume the same task transitions.
+function syncTasks(ids,finished){
+  if(s.earSession&&(finished||ids.some(id=>!s.active.includes(id))))stopHeadphones();
+  if(s.breakScene&&(finished||!ids.some(id=>s.active.includes(id))))endBreak(false);
+  if(s.startle&&(finished||!ids.some(id=>s.startle.ids.includes(id))))s.startle=null;
+  if((ids.length||finished)&&(s.woke===null||s.rest!==null)){s.woke=s.t;s.rest=null}
+  if(!ids.length&&(s.active.length||finished))keepAwake();
+  s.active=ids;
+  if(finished>0){s.done+=finished;if(s.end===null){s.end=s.t;finished--}s.pending+=finished}
+ }

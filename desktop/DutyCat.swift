@@ -120,13 +120,32 @@ final class Cat:NSView,WKNavigationDelegate,NSMenuDelegate{
         surface.evaluateJavaScript("pet.tasks(["+ids+"],"+String(ends)+")")
     }
     func input(_ name:String,_ x:Double=0){guard ready else{return};surface.evaluateJavaScript("pet.input('"+name+"',"+String(x)+")")}
+    static let sources = [
+        ("codex","Codex"), ("agy","Antigravity"), ("claude","Claude Code"),
+        ("gemini","Gemini CLI"), ("trae","TRAE"), ("custom","自定义")
+    ]
+    var mutedSources = Set(defaults.stringArray(forKey:"deskMutedSources") ?? [])
     struct Job:Codable {
         let label:String;let number:Int;var status:String;let updated:Double
         var sessionID:String?,accountID:String?,parentSessionID:String?
+        var source:String?,wrapped:Bool?
+        // Original desk entries had no source. Keep their existing TRAE route.
+        var origin:String { source ?? "trae" }
+        var sourceName:String { Cat.sources.first { $0.0 == origin }?.1 ?? "本地任务" }
+        func scoped(_ id:String)->String { origin + ":" + id }
+        var resumeCommand:String? {
+            guard wrapped != true, let id=sessionID, let uuid=UUID(uuidString:id),
+                  uuid.uuidString.lowercased()==id.lowercased() else{return nil}
+            switch origin {
+            case "codex": return "codex resume " + id
+            case "claude": return "claude --resume " + id
+            default: return nil
+            }
+        }
         var isSideChat:Bool?,sideCreatedAt:Double?,sideTitle:String?
         var endedAt:Double?,endStatus:String?
         var conversationURL:URL?{
-            guard let sid=sessionID,let uid=accountID,!sid.isEmpty,!uid.isEmpty else{return nil}
+            guard origin=="trae",let sid=sessionID,let uid=accountID,!sid.isEmpty,!uid.isEmpty else{return nil}
             return Job.link(sid,uid)
         }
         static func link(_ sid:String,_ uid:String)->URL?{
@@ -154,10 +173,27 @@ final class Cat:NSView,WKNavigationDelegate,NSMenuDelegate{
         guard let j=j else{return}
         let state=j.status=="done" ? "好了":"已停止"
         noteButton.title="🐾 "+state+" · "+j.label
-        noteButton.toolTip="#"+String(j.number)+" "+j.label+" · "+state+"。点击回到对话"
+        noteButton.toolTip="#"+String(j.number)+" "+j.label+" · "+state+(j.origin=="trae" ? "。点击回到对话":"。点击查看任务")
     }
     @objc func takeNote(){guard !watch.notes.isEmpty else{return};watch.notes.removeFirst();saveWatch();showNote()}
+    func showTask(_ j:Job){
+        let alert=NSAlert()
+        alert.messageText=jobLabel(j)
+        if let command=j.resumeCommand {
+            alert.informativeText="在原项目的终端中运行以下命令以继续会话。\n"+command
+            alert.addButton(withTitle:"复制命令")
+            alert.addButton(withTitle:"关闭")
+            if alert.runModal() == .alertFirstButtonReturn {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(command,forType:.string)
+            }
+        }else{
+            alert.informativeText=j.wrapped==true ? "由命令包装器跟踪，请在原终端查看输出。" : "请在来源应用中查看任务。"
+            alert.runModal()
+        }
+    }
     @objc func openNotice(){guard let j=watch.notes.first else{return}
+        if j.origin != "trae"{showTask(j);takeNote();return}
         let url=jobs.first{$0.number==j.number}?.conversationURL ?? j.conversationURL
         if let url=url,NSWorkspace.shared.open(url){takeNote()}else{
             let m=NSMenu();m.addItem(withTitle:"尚未取得对话链接，纸条已保留",action:nil,keyEquivalent:"")
@@ -215,10 +251,10 @@ final class Cat:NSView,WKNavigationDelegate,NSMenuDelegate{
             let a=recent($0),b=recent($1);return a==b ? $0.number>$1.number : a>b
         }
         let byID=Dictionary(familyPool.map{($0.number,$0)},uniquingKeysWith:{a,_ in a})
-        let bySession=Dictionary(familyPool.compactMap{j in j.sessionID.map{($0,j.number)}},uniquingKeysWith:{a,_ in a})
+        let bySession=Dictionary(familyPool.compactMap{j in j.sessionID.map{(j.scoped($0),j.number)}},uniquingKeysWith:{a,_ in a})
         parents.removeAll(keepingCapacity:true)
         for j in familyPool.sorted(by:{$0.number<$1.number}){
-            if let up=manualParents[String(j.number)] ?? j.parentSessionID.flatMap({bySession[$0]}),
+            if let up=manualParents[String(j.number)] ?? j.parentSessionID.flatMap({bySession[j.scoped($0)]}),
                byID[up] != nil, !ancestry(up,parents).contains(j.number){parents[j.number]=up}
         }
         var ids:[Int]=[]
@@ -282,27 +318,43 @@ final class Cat:NSView,WKNavigationDelegate,NSMenuDelegate{
     let stateURL=FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/DutyCat/desk.json")
     var feed:Process?; var nextFeedCheck = -1.0
     func ensureFeed(){
-        guard tick>=nextFeedCheck else{return};nextFeedCheck=tick+3
-        guard feed?.isRunning != true,let url=Bundle.main.url(forResource:"pet_renderer_feed",withExtension:"py") else{return}
+        guard !mutedSources.contains("trae"), tick>=nextFeedCheck else{return};nextFeedCheck=tick+3
+        let logs=FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Trae CN/logs")
+        guard feed?.isRunning != true,FileManager.default.fileExists(atPath:logs.path),
+              let url=Bundle.main.url(forResource:"pet_renderer_feed",withExtension:"py") else{return}
         let child=Process();child.executableURL=URL(fileURLWithPath:"/usr/bin/python3");child.arguments=[url.path]
         child.standardOutput=FileHandle.nullDevice;child.standardError=FileHandle.standardError
         if (try? child.run()) != nil {feed=child}
     }
+    var observedEnds:[Int:Double]?
     var lastDate:Date?;var jobs:[Job]=[]; var lastPoll = -5.0
     func updateDesk(){ensureFeed();guard tick-lastPoll>=0.20 else{return};lastPoll=tick
         if Date().timeIntervalSince1970>=nextBallExpiry{refreshBalls()}
         defer{runTrip()}
-        if !validDesk && !FileManager.default.fileExists(atPath:stateURL.path) && feed?.isRunning==true{validDesk=true}
+        if !validDesk && !FileManager.default.fileExists(atPath:stateURL.path){
+            validDesk=true;observedEnds=[:]
+        }
         guard let d=(try? stateURL.resourceValues(forKeys:[.contentModificationDateKey]))?.contentModificationDate,d != lastDate,let bytes=try? Data(contentsOf:stateURL),let map=try? JSONDecoder().decode([String:Job].self,from:bytes) else{return};lastDate=d
         validDesk=true
         let previouslyBusy=Set(jobs.filter{$0.status=="busy"}.map{$0.number})
-        let seen=defaults.double(forKey:"deskSeen");familyPool=Array(map.values);jobs=familyPool.filter{$0.status=="busy" || $0.updated>seen}.sorted{$0.updated>$1.updated}
-        let finished=jobs.filter{$0.status=="done" && previouslyBusy.contains($0.number)}.count
+        let seen=defaults.double(forKey:"deskSeen");familyPool=map.values.filter{!mutedSources.contains($0.origin)};jobs=familyPool.filter{$0.status=="busy" || $0.updated>seen}.sorted{$0.updated>$1.updated}
+        // A short command can finish entirely between polls. Never replay history on launch.
+        let finished=jobs.filter{job in
+            if let previous=observedEnds,let ended=job.endedAt,job.endStatus=="done" {
+                return ended > (previous[job.number] ?? 0)
+            }
+            return job.status=="done" && previouslyBusy.contains(job.number)
+        }.count
+        observedEnds=Dictionary(map.values.map{($0.number,$0.endedAt ?? 0)},uniquingKeysWith:max)
         pendingEnds+=finished;sendJobs()
-        if !watch.armed.isEmpty{checkWatches(Array(map.values))}
+        if !watch.armed.isEmpty{checkWatches(familyPool)}
         refreshBalls()
     }
-    func jobLabel(_ j:Job)->String{"小黑球 #\(j.number)  \(j.label) · \(j.status=="busy" ? "打工中":(j.status=="done" ? "本轮结束 ✓":"已停止"))"}
+    func jobLabel(_ j:Job)->String{
+        let state = j.status=="busy" ? "打工中" : (j.status=="done" ? "本轮结束 ✓" : "已停止")
+        let label = j.label==j.sourceName ? "" : "  "+j.label
+        return "\(j.sourceName) #\(j.number)"+label+" · "+state
+    }
     func paintDesk(){
         for child in slots{
             guard let up=child.parent,let r=slots.first(where:{$0.job.number==up})?.rect else{continue}
@@ -311,15 +363,37 @@ final class Cat:NSView,WKNavigationDelegate,NSMenuDelegate{
             col(0x927e66).setStroke();path.lineWidth=1.2;path.stroke()
         }
         for slot in slots{let j=slot.job,x=slot.rect.minX,y=slot.rect.minY
-            let b=NSBezierPath(roundedRect:slot.rect,xRadius:9,yRadius:9);col(j.status=="busy" ? 0xFAE7BE:0xCEEFDC).setFill();b.fill()
+            let b=NSBezierPath(roundedRect:slot.rect.insetBy(dx:0.5,dy:0.5),xRadius:10,yRadius:10)
             let busy=j.status=="busy"
+            let color = busy ? col(0xBD702E) : col(j.status=="done" ? 0x286651 : 0x886060)
+            (busy ? col(0xFFEDC5) : col(j.status=="done" ? 0xDDF3DF : 0xF9E3DC)).setFill()
+            b.fill();color.withAlphaComponent(0.65).setStroke();b.lineWidth=1;b.stroke()
             NSGraphicsContext.saveGraphicsState()
             let tr=NSAffineTransform();tr.translateX(by:x+10,yBy:y+11);if busy{tr.rotate(byDegrees:15*sin(tick*5+Double(j.number)))};tr.concat()
             ball?.draw(in:NSRect(x:-9,y:-8,width:18,height:16),from:.zero,operation:.sourceOver,fraction:1,respectFlipped:true,hints:nil);NSGraphicsContext.restoreGraphicsState()
-            (group(j) as NSString).draw(at:p(x+19,y+4),withAttributes:[.font:NSFont.systemFont(ofSize:10,weight:.semibold),.foregroundColor:ink])}
+            (group(j) as NSString).draw(at:p(x+19,y+4),withAttributes:[.font:NSFont.systemFont(ofSize:10,weight:.semibold),.foregroundColor:col(0x263C33)])}
     }
     @objc func clearDesk(){defaults.set(Date().timeIntervalSince1970,forKey:"deskSeen");lastDate=nil;needsDisplay=true}
+    @objc func toggleSource(_ item:NSMenuItem){
+        guard let key=item.representedObject as? String else{return}
+        if mutedSources.contains(key){mutedSources.remove(key)}
+        else{mutedSources.insert(key)}
+        defaults.set(mutedSources.sorted(),forKey:"deskMutedSources")
+        if key=="trae" {
+            if mutedSources.contains(key),let reader=feed,reader.isRunning{reader.terminate()}
+            nextFeedCheck = -1
+        }
+        lastDate=nil;lastPoll = -5;updateDesk()
+    }
     func menuExtras(_ m:NSMenu){
+        let sources=NSMenu()
+        for (key,name) in Cat.sources {
+            let item=sources.addItem(withTitle:name,action:#selector(toggleSource(_:)),keyEquivalent:"")
+            item.representedObject=key;item.target=self;item.state=mutedSources.contains(key) ? .off:.on
+        }
+        sources.addItem(.separator())
+        sources.addItem(withTitle:"外部工具需配置事件或命令包装器",action:nil,keyEquivalent:"")
+        m.setSubmenu(sources,for:m.addItem(withTitle:"任务来源",action:nil,keyEquivalent:""))
         music.addMenu(to:m);m.addItem(.separator())
         let sm=NSMenu();for j in jobs{let it=sm.addItem(withTitle:"["+group(j)+"] "+jobLabel(j),action:nil,keyEquivalent:"");sm.setSubmenu(labelMenu(j),for:it);if let icon=ball?.copy() as? NSImage{icon.size=NSSize(width:19,height:17);it.image=icon}}
         if !jobs.isEmpty{sm.addItem(.separator());sm.addItem(withTitle:"收起已结束的标记",action:#selector(clearDesk),keyEquivalent:"").target=self}
@@ -341,7 +415,8 @@ final class Cat:NSView,WKNavigationDelegate,NSMenuDelegate{
         if point.y>=158{
             if let j=pressedJob{
                 touchBall(j.number);refreshBalls()
-                tabOpener.open(j,jobs:familyPool)
+                if j.origin=="trae"{tabOpener.open(j,jobs:familyPool.filter{$0.origin=="trae"})}
+                else{showTask(j)}
             };return
         }
         guard surface.frame.contains(point) else{return}
