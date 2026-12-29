@@ -32,7 +32,18 @@ install -m 644 "$src"/Postcards/*.{svg,json} "$res/Postcards/"
 /usr/bin/codesign --force --sign - --timestamp=none "$app"
 /usr/bin/codesign --verify --deep --strict "$app"
 archive="xiaohei-macos-$arch.zip"
-/usr/bin/ditto -c -k --norsrc --noextattr --noacl --keepParent "$app" "$work/$archive"
+# Store UTF-8 names and executable permissions, without Finder metadata.
+/usr/bin/python3 - "$app" "$work/$archive" <<'PY'
+import sys
+from pathlib import Path
+from zipfile import ZIP_DEFLATED, ZipFile
+
+app = Path(sys.argv[1])
+with ZipFile(sys.argv[2], "w", compression=ZIP_DEFLATED) as archive:
+    for path in sorted(app.rglob("*")):
+        if path.is_file():
+            archive.write(path, path.relative_to(app.parent))
+PY
 mkdir -p "$root/dist"
 mv "$work/$archive" "$root/dist/$archive"
 printf '%s\n' "$root/dist/$archive"
