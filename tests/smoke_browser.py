@@ -46,13 +46,100 @@ def check(base, env):
         expect(page.locator("#tryGifs button")).to_have_count(5)
         for button in page.locator("#tryGifs button").all():
             button.click()
+        page.locator("#tryGifs button").last.click()
+        # Even a sleeping pose must articulate between adjacent 60 Hz samples.
+        assert page.evaluate("""() => {
+            playing=false;advance(1);draw();
+            const canvas=document.querySelector('canvas'),start=canvas.toDataURL();
+            advance(1/60);draw();playing=true;
+            return start!==canvas.toDataURL() && s.rig.loaf>.95;
+        }""")
+        # Tuck the paw first, then turn over without snapping out of the resting pose.
+        # A job arriving during the back view must release the resting pose.
+        assert page.evaluate("""() => {
+            reset();s.auto=false;s.woke=-4;keepAwake();s.antic='home';advance(.8);
+            playTrick('flop');advance(1.14);
+            const tucked=s.rig.fore>.65 && s.rig.loaf>.95 && s.rig.turn<.05;
+            advance(1.1);
+            const back=s.rig.turn>.95;
+            syncTasks([39],0);advance(.85);
+            return tucked && back && Math.abs(s.rig.turn)<.01 && s.rig.loaf<.01 && s.rig.work>.95;
+        }""")
+        # Headphones stay on while the two wide-eyed accents lean in opposite directions.
+        assert page.evaluate("""() => {
+            reset();s.auto=false;s.woke=-4;keepAwake();s.antic='home';advance(.8);
+            playTrick('back');advance(1.13);
+            const listening=()=>s.rig.phones>.95 && s.rig.squint<.1;
+            const left=listening() && s.rig.faceAngle<-.3;
+            advance(.57);
+            const closed=s.rig.squint>.9;
+            advance(1.03);
+            const right=listening() && s.rig.faceAngle>.3;
+            syncTasks([38],0);advance(.8);
+            return left && closed && right && s.rig.phones<.01 && s.rig.work>.95;
+        }""")
+        # A manually triggered trick must not drop the real job or its completion.
+        assert page.evaluate("""() => {
+            reset(); s.auto=false;syncTasks([37],0);advance(4);
+            playTrick('leaf');advance(1.95);
+            const jumped=s.rig.hop>1 && s.active[0]===37;
+            syncTasks([],1);advance(0.25);
+            return jumped && !s.trick && s.done===1 && s.end!==null && s.rig.hop<.02;
+        }""")
         page.click("#extras")
-        expect(page.locator("#tryMoves button")).to_have_count(3)
+        page.get_by_role("button", name="伸个懒腰").click()
+        assert page.evaluate("""() => {
+            playing=false;advance(1.4);
+            const reach=s.rig.stretch>.95 && s.rig.loaf>.7 && s.rig.yawn>.9;
+            advance(1.9);playing=true;
+            return reach && s.rig.stretch<.01 && s.rig.loaf<.01;
+        }""")
         page.locator("#tryMoves button").first.click()
         page.click("#catch")
         page.wait_for_function("s.breakScene !== null")
         page.click("canvas")
+        page.wait_for_function("s.rig.alarm > 0.1")
         page.click("#theme")
+        page.click("#listen")
+        page.wait_for_function("document.querySelector('audio').currentTime > 0.1")
+        page.click("#listen")
+        assert page.evaluate("document.querySelector('audio').paused")
+        page.set_input_files("#localTrack", ROOT / "desktop/Music/window.mp3")
+        expect(page.locator("#tune")).to_have_text("window.mp3")
+        page.wait_for_function("document.querySelector('audio').currentTime > 0.1")
+        page.click("#restoreMusic")
+        expect(page.locator("#tune")).to_have_text("窗边小憩")
+        page.click("#listen")
+        # Switching sources must leave exactly one player, even after a new search.
+        page.route("https://itunes.apple.com/search?*", lambda route: route.fulfill(
+            json={"results": [{"trackName": "稻香", "artistName": "周杰倫", "trackId": 1721460924}]},
+            headers={"Access-Control-Allow-Origin": "*"}))
+        for host in ["embed.music.apple.com", "player.bilibili.com", "music.163.com"]:
+            page.route(f"https://{host}/**", lambda route: route.fulfill(body="player", content_type="text/html"))
+        page.click("#library")
+        for name in ["檐下听雨", "橘子汽水"]:
+            page.locator("#choices button", has_text=name).click()
+            expect(page.locator("#tune")).to_have_text(name)
+            page.wait_for_function("!audio.paused && audio.currentTime > 0.1")
+        page.click("[data-source=apple]")
+        page.fill("#query", "稻香")
+        page.press("#query", "Enter")
+        expect(page.locator("#choices button")).to_have_count(1)
+        page.click("#choices button")
+        assert page.evaluate("audio.paused")
+        assert page.get_attribute("#embed iframe","src").endswith("/song/1721460924")
+        page.click("[data-source=netease]")
+        page.fill("#query", "https://music.163.com/#/song?id=1938199")
+        page.press("#query", "Enter")
+        assert "id=1938199" in page.get_attribute("#embed iframe","src")
+        page.click("[data-source=bili]")
+        page.fill("#query", "BV1Cp4y1X7eN")
+        page.press("#query", "Enter")
+        expect(page.locator("#embed iframe")).to_have_count(1)
+        assert "bvid=BV1Cp4y1X7eN" in page.get_attribute("#embed iframe","src")
+        page.click("#stopStream")
+        expect(page.locator("#embed iframe")).to_have_count(0)
+        page.click("#closeLibrary")
         page.click("#settingsButton")
         page.select_option("#player", "bili")
         page.click("#close")

@@ -1,5 +1,8 @@
+import Carbon
 import AppKit
 import WebKit
+import AVFoundation
+import UniformTypeIdentifiers
 
 enum MusicPlatform:String,CaseIterable {
     case apple = "Apple Music"
@@ -81,12 +84,156 @@ final class SongBadge:NSView{
     }
 }
 final class HeadphoneMusic:NSObject,WKScriptMessageHandler{
+    var changed:(()->Void)?
+    private var player:AVAudioPlayer?
+    private let builtIn:URL
+    private var trackName="窗边小憩"
+    private var playTitle:String { (player?.isPlaying == true ? "暂停" : "播放")+" · "+trackName }
+    // Keep both the search text and track IDs out of the AppleScript source.
+    private let musicQueue=DispatchQueue(label:"local.dutycat.music",qos:.userInitiated)
+    private let library = NSAppleScript(source: """
+        on deskMusic(op, arg)
+            tell application id "com.apple.Music"
+                if op is "list" then
+                    set trackList to {}
+                    if arg is "" then
+                        set n to count tracks of library playlist 1
+                        if n > 30 then set n to 30
+                        if n > 0 then set trackList to tracks 1 thru n of library playlist 1
+                    else
+                        set trackList to search library playlist 1 for arg
+                    end if
+                    set rows to {}
+                    repeat with t in trackList
+                        set end of rows to {persistent ID of t, name of t, artist of t}
+                        if (count rows) is 30 then exit repeat
+                    end repeat
+                    return rows
+                else if op is "play" then
+                    play (first track of library playlist 1 whose persistent ID is arg)
+                else if op is "toggle" then
+                    playpause
+                else if op is "pause" then
+                    pause
+                else if op is "next" then
+                    next track
+                else if op is "previous" then
+                    previous track
+                else if op is "state" then
+                    if player state is stopped then return {false, "", ""}
+                    set playingTrack to current track
+                    return {player state is playing, name of playingTrack, artist of playingTrack}
+                else
+                    error "无效的播放操作"
+                end if
+                return (op is "play" or player state is playing)
+            end tell
+        end deskMusic
+        """)!
+
+    func appleMusic(_ command:String, reply:@escaping (Any?,String?)->Void){
+        let parts=command.split(separator:":",maxSplits:1,omittingEmptySubsequences:false)
+        guard let first=parts.first else{reply(nil,"音乐操作为空");return}
+        let op=String(first),arg=parts.count==2 ? String(parts[1]):""
+        if op=="open" {
+            var url=URLComponents(string:"musics://music.apple.com/")!
+            if !arg.isEmpty {
+                url.path="/search"
+                url.queryItems=[URLQueryItem(name:"term",value:arg)]
+            }
+            guard NSWorkspace.shared.open(url.url!) else{reply(nil,"无法打开 Mac 上的「音乐」");return}
+            reply(true,nil);return
+        }
+        // A first connection waits for the macOS prompt. Keep the pet responsive
+        // and run one script at a time, in the order of the user's actions.
+        musicQueue.async { [self] in
+            requestMusic(op,arg){value,error in
+                DispatchQueue.main.async { [self] in
+                    if value as? Bool == true {
+                        player?.pause();changed?()
+                    }
+                    reply(value,error)
+                }
+            }
+        }
+    }
+    private func requestMusic(_ op:String,_ arg:String,reply:(Any?,String?)->Void){
+        let event=NSAppleEventDescriptor(eventClass:AEEventClass(kASAppleScriptSuite),
+            eventID:AEEventID(kASSubroutineEvent),targetDescriptor:nil,
+            returnID:AEReturnID(kAutoGenerateReturnID),transactionID:AETransactionID(kAnyTransactionID))
+        event.setParam(NSAppleEventDescriptor(string:"deskmusic"),forKeyword:AEKeyword(keyASSubroutineName))
+        let args=NSAppleEventDescriptor.list()
+        args.insert(NSAppleEventDescriptor(string:op),at:1)
+        args.insert(NSAppleEventDescriptor(string:arg),at:2)
+        event.setParam(args,forKeyword:AEKeyword(keyDirectObject))
+        var error:NSDictionary?
+        let result=library.executeAppleEvent(event,error:&error)
+        if let error=error {
+            if error[NSAppleScript.errorNumber] as? Int == -1743 {
+                reply(nil,"未获「音乐」控制权限，可在系统设置 → 隐私与安全性 → 自动化中为小黑开启。")
+            } else { reply(nil,error[NSAppleScript.errorMessage] as? String ?? error.description) }
+            return
+        }
+        if op=="list" {
+            var rows=[[String:String]]()
+            for i in 0..<result.numberOfItems {
+                guard let row=result.atIndex(i+1),let id=row.atIndex(1)?.stringValue,let name=row.atIndex(2)?.stringValue else{
+                    reply(nil,"「音乐」未返回歌曲编号或标题");return
+                }
+                rows.append(["id":id,"name":name,"artist":row.atIndex(3)?.stringValue ?? ""])
+            }
+            reply(rows,nil)
+        } else if op=="state" {
+            guard let playing=result.atIndex(1)?.booleanValue,let name=result.atIndex(2)?.stringValue else{
+                reply(nil,"「音乐」未返回播放状态");return
+            }
+            reply(["playing":playing,"name":name,"artist":result.atIndex(3)?.stringValue ?? ""],nil)
+        } else {reply(result.booleanValue,nil)}
+    }
+    func control(_ command:String)->[String:Any]?{
+        switch command {
+        case "state":break
+        case "toggle":togglePlay()
+        case "file":chooseFile()
+        case "pause":player?.pause()
+        case "window":resetTrack()
+        case "rain","soda":
+            let url=builtIn.deletingLastPathComponent().appendingPathComponent(command+".mp3")
+            play(url,name:command=="rain" ? "檐下听雨":"橘子汽水")
+        default:return nil
+        }
+        return ["name":trackName,"playing":player?.isPlaying == true]
+    }
+    private func play(_ url:URL,name:String?=nil){
+        do {
+            let audio=try AVAudioPlayer(contentsOf:url)
+            audio.numberOfLoops = -1
+            guard audio.play() else { throw CocoaError(.fileReadUnknown) }
+            player=audio
+            trackName=name ?? (url==builtIn ? "窗边小憩" : url.deletingPathExtension().lastPathComponent)
+            changed?()
+        }catch{ NSAlert(error:error).runModal() }
+    }
+    @objc private func togglePlay(){
+        guard let audio=player else {play(builtIn);return}
+        if audio.isPlaying {audio.pause()}
+        else if !audio.play(){ NSAlert(error:CocoaError(.fileReadUnknown)).runModal() }
+        changed?()
+    }
+    @objc private func chooseFile(){
+        let panel=NSOpenPanel()
+        panel.allowedContentTypes=[.audio];panel.prompt="播放"
+        if panel.runModal() == .OK,let url=panel.url {play(url)}
+    }
+    @objc private func resetTrack(){play(builtIn)}
+
     let button=SongBadge()
     private let store:UserDefaults,radio:DailyRecommendations
     private let key="dutycat.music.diary.v1"
     private var platform:MusicPlatform
     private var diary:EarDiary,round:String?,scene="off",sleeping=false,timer:Timer?
     init(directory:URL,store:UserDefaults){
+        builtIn=directory.appendingPathComponent("window.mp3")
         self.store=store;radio=DailyRecommendations(directory:directory,store:store)
         // Keep existing listeners on their current service.
         let initial:MusicPlatform = store.data(forKey:key) != nil ||
@@ -128,7 +275,7 @@ final class HeadphoneMusic:NSObject,WKScriptMessageHandler{
         timer=alarm;RunLoop.main.add(alarm,forMode:.common)
     }
     func hideScene(){setScene("off",round:nil)}
-    func sleep(){sleeping=true;round=nil;scene="off";timer?.invalidate();button.isHidden=true}
+    func sleep(){player?.pause();changed?();sleeping=true;round=nil;scene="off";timer?.invalidate();button.isHidden=true}
     func wake(){sleeping=false;refresh()}
     private func setScene(_ mode:String,round id:String?){
         guard !sleeping,mode != scene || id != round else{return}
@@ -165,19 +312,22 @@ final class HeadphoneMusic:NSObject,WKScriptMessageHandler{
     }
     // Send Apple events only for explicit user actions, never for a song recommendation.
     @objc private func controlMusic(_ item:NSMenuItem){
-        let actions=["playpause","next track","previous track"]
+        let actions=["toggle","next","previous"]
         guard platform == .apple, actions.indices.contains(item.tag) else{return}
-        let command="tell application id \"com.apple.Music\" to "+actions[item.tag]
-        var error:NSDictionary?
-        NSAppleScript(source:command)?.executeAndReturnError(&error)
-        if let error=error {
+        appleMusic(actions[item.tag]){_,error in
+            guard let error=error else{return}
             let alert=NSAlert()
             alert.messageText="未能控制音乐"
-            alert.informativeText=error["NSAppleScriptErrorMessage"] as? String ?? "请检查系统设置中的自动化权限。"
+            alert.informativeText=error
             alert.runModal()
         }
     }
     func addMenu(to menu:NSMenu){
+        menu.addItem(withTitle:playTitle,action:#selector(togglePlay),keyEquivalent:"").target=self
+        menu.addItem(withTitle:"选择本地音乐…",action:#selector(chooseFile),keyEquivalent:"").target=self
+        if let url=player?.url, url != builtIn {
+            menu.addItem(withTitle:"播放内置曲 · 窗边小憩",action:#selector(resetTrack),keyEquivalent:"").target=self
+        }
         let sub=NSMenu()
         for service in MusicPlatform.allCases {
             let item=sub.addItem(withTitle:service.rawValue,action:#selector(choosePlatform(_:)),keyEquivalent:"")

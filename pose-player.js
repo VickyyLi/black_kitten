@@ -1,89 +1,114 @@
-// Desktop and storyboard sample the decoded GIF frames on the same clock. The rig
-// continues to receive live jobs even while the display is settling into a new pose.
-function createPosePlayer(){
- const sheets=new Map(), scratch=()=>document.createElement('canvas');
- const from=scratch(),target=scratch(),upper=scratch(),posed=scratch();
- let shown,departed,fromRig,entered=0,lastTime=-1,span=0,wasRig=null,width=0,height=0;
- let reactionArt=null,reactionReady=false,lastIndex=0,catchFace=null;
- function warmReaction(){
-  if(reactionArt||!stickerClips.startle)return;
-  const img=reactionArt=new Image();img.src='stickers/startle.png';
-  img.decode().then(()=>{reactionReady=img.naturalWidth===stickerClips.startle.w*stickerClips.startle.cols},()=>{});
- }
- function sheet(key){
-  let img=sheets.get(key);
-  if(img){sheets.delete(key);sheets.set(key,img);return img}
-  img=new Image();img.src='stickers/'+key+'.png';sheets.set(key,img);
-  if(sheets.size>2)sheets.delete(sheets.keys().next().value);return img;
- }
- function frameAt(a,seconds,once=false){
-  const e=a.ends,t=Math.max(0,seconds)*1000,ms=once?t:t%e[e.length-1];
-  let lo=0,hi=e.length-1;while(lo<hi){const m=(lo+hi)>>1;if(e[m]>ms)hi=m;else lo=m+1}return lo;
- }
- function coords(c){const g=c.getContext('2d');g.setTransform(c.width/290,0,0,c.height/236,0,0);return g}
- function prepareRig(s,clip,weight){
-  // Fold onto the paws for a low silhouette and blink through the change of eye style.
-  const v=Object.create(s.rig),low=clip==='nap'||clip==='flop'||clip==='roll';
-  if(low){v.loaf=Math.max(v.loaf,weight*.96);v.tuckLeft=clip==='roll' ? .35 : 1}
-  v.squint=Math.max(v.squint,weight*.98);
-  return {...s,rig:v};
- }
- function render(c,img,a,i,s){
-  if(!a){paint(c,s);return}
-  const g=coords(c);g.clearRect(0,0,290,236);
-  g.drawImage(img,i%a.cols*a.w,Math.floor(i/a.cols)*a.h,a.w,a.h,a.x,a.y,a.w*a.scale,a.h*a.scale);
- }
- // Two complementary local masks swap the character from the paws or ears first.
- // Neither full face is faded or scaled and the transparent floor stays planted.
- function join(g,src,dst,u,face=null){
-  g.clearRect(0,0,290,236);
-  g.save();if(face&&u<1)g.globalAlpha=1-smooth(.03,.56,u);
-  g.drawImage(u>=1?dst:src,0,0,290,236);g.restore();if(u<=0||u>=1)return;
-  const b=258-278*u,r=Math.max(.01,294*u-2);
-  const mask=face?g.createRadialGradient(face[0],face[1],Math.max(0,r-24),face[0],face[1],r):g.createLinearGradient(0,b-13,0,b+13);
-  mask.addColorStop(0,face?'#000':'transparent');mask.addColorStop(1,face?'transparent':'#000');
-  g.save();g.globalCompositeOperation='destination-out';g.fillStyle=mask;g.fillRect(0,0,290,236);g.restore();
-  const top=coords(upper);top.clearRect(0,0,290,236);top.drawImage(dst,0,0,290,236);
-  top.save();top.globalCompositeOperation='destination-in';top.fillStyle=mask;top.fillRect(0,0,290,236);top.restore();
-  g.save();g.globalCompositeOperation='lighter';g.drawImage(upper,0,0,290,236);g.restore();
- }
- function display(c,s){
-  if(s.breakScene)warmReaction();
-  const g=coords(c),key=originalSticker(s),isScare=key==='startle',a=key&&stickerClips[key],img=a&&(isScare?reactionArt:sheet(key));
-  const resized=c.width!==width||c.height!==height;
-  if(resized){width=c.width;height=c.height;for(const buf of [from,target,upper,posed]){buf.width=width;buf.height=height}shown=undefined;span=0}
-  if(shown===undefined){paint(c,s);shown=null}
-  // Keep the last actual picture while another local sheet decodes.
-  if(img&&(!img.complete||!img.naturalWidth)){if(img.complete&&!img.naturalWidth){paint(c,s);shown=null;span=0}return}
-  const clock=s.breakScene?s.t-s.breakScene.at:key==='nap'&&s.rest!==null?s.t-s.rest:key==='roll'&&s.gesture==='play'&&s.t-s.gestureAt<1.75?s.t-s.gestureAt:s.antic===key?s.anticTime:s.t-(s.woke??0);
-  const age=isScare?s.t-s.startle.at:0,i=a?frameAt(a,isScare?age:clock-gifEntry,isScare):0;
-  if(shown!==key||s.t<lastTime||wasRig&&wasRig!==s.rig){
-   const fg=coords(from);fg.clearRect(0,0,290,236);fg.drawImage(c,0,0,290,236);
-   if(isScare){const track=startleFace[s.startle.clip];catchFace=track[Math.min(lastIndex,track.length-1)]}
-   departed=shown;fromRig=shown===null&&!span?{...s,rig:{...(wasRig??s.rig)}}:null;
-   entered=s.t;span=((s.active.length&&!s.breakScene)||s.end!==null) ? .18 : gifEntry;shown=key;
-   // A normal end has already revealed the saved work pose during the last four frames.
-   if(departed==='startle'&&!key&&s.t-s.caughtAt>=-1e-8&&s.t-s.caughtAt<.10)span=0;
+// The ears hear it first. Shoulder, feet, head and tail then follow at their own pace.
+function perform(a,key,time){
+ const t=time%(cycles[key]||Infinity);
+ const beat=(p,q,r,z)=>smooth(p,q,t)*(1-smooth(r,z,t));
+ if(key==='startle'){
+  a.alarm=beat(0,.10,.35,.7);a.ear=1.4*a.alarm;
+  const u=clamp((t-.05)/.31);
+  a.hop=3.7*u*(1-u);a.crouch=.42*beat(.31,.42,.44,.69);
+  a.tail=.85*a.hop;a.wave=.48*a.hop;a.gaze=0;a.gazeY=0;
+ }else if(key==='look'){
+  const notice=beat(.20,.32,2.74,2.88),tilt=beat(.60,1.15,2.72,3.48);
+  const check=beat(3,3.32,3.62,4.29);
+  a.gaze=1.18*notice-.65*check;
+  a.gazeY=-.62*beat(.3,.48,1.68,2.1)+.26*check;
+  a.ear=beat(.05,.18,.20,.46)+.65*beat(1.86,1.97,2.01,2.24);
+  a.faceAngle=.29*tilt+.06*beat(1.48,1.85,2.2,2.76)-.09*check;
+  a.faceX=10*tilt-5*check;
+  a.faceY=-4*beat(.47,.88,1.57,2.06)+2*check;
+  a.squint=beat(2.8,2.91,2.98,3.16);
+  a.tail=.42*beat(.49,1.15,1.4,2.29);
+ }else if(key==='back'){
+  // Two unhurried weight shifts per phrase, with a smaller nod on each offbeat.
+  const phase=2*pi*(t-.23)/cycles.back;
+  const sway=sin(phase),nod=sin(2*phase-.65);
+  const open=beat(.79,.98,1.24,1.45)+beat(2.39,2.58,2.84,3.05);
+  a.phones=1;a.squint=1-open;
+  a.faceAngle=-.34*sway;
+  a.faceX=-12*sin(phase-.20);a.faceY=-3+5*nod;
+  a.nod=(.13-.22*sin(2*phase-1.08))*(1-open);
+  a.beatHop=11*Math.max(0,-sin(2*phase-.96))**2;
+  a.tailSide=.79*cos(phase-.53);a.gaze=-.64*sway;a.gazeY=-.24;
+  a.ear=.25*nod;
+ }else if(key==='leaf'){
+  // The centre of mass moves horizontally only while the feet are off the floor.
+  const fly=clamp((t-1.70)/.46),home=clamp((t-3.91)/.39),fall=clamp((t-.04)/2.12);
+  const follow=beat(.15,.33,3.37,3.88),windup=beat(.81,1.48,1.61,1.79);
+  const land=beat(2.05,2.24,2.28,2.76);
+  a.leaf=beat(0,.29,3.45,3.82);
+  a.leafX=211+19*sin(3*pi*fall)*(1-fall)-17*fall+15*beat(2.77,3.1,3.88,4.1);
+  a.leafY=52+146*fall-9*sin(4*pi*fall)*(1-fall)-7*beat(2.75,2.94,2.96,3.14);
+  a.gaze=follow*(1.14-.67*fly);a.gazeY=follow*mix(-.88,1.23,fall);
+  a.faceX=7*follow-15*windup+8*fly*(1-home);
+  a.faceY=-4*beat(.14,.37,.64,1.32)+7*beat(1.37,1.72,2.06,2.44)+5*beat(2.74,3,3.22,3.6);
+  a.crouch=.96*windup+.87*land+.36*beat(2.39,2.67,3.3,3.62)+
+   .47*beat(3.56,3.81,3.85,4.01)+.36*beat(4.18,4.35,4.38,4.61);
+  a.hop=4*fly*(1-fly)*1.34+4*home*(1-home)*.8;
+  a.slide=43*(fly-home);a.reach=beat(1.61,1.93,3.29,3.67);
+  a.wave=.58*beat(2.46,2.7,2.74,2.92);
+  a.tail=.66*windup+.37*land;
+  a.squint=.85*beat(2.11,2.19,2.24,2.39);
+  a.faceAngle=-.10*windup+.13*beat(2.14,2.45,3.13,3.6)-.10*beat(3.66,4,4.13,4.42);
+ }else if(key==='peek'){
+  a.cover=beat(.29,.84,3.13,3.77);
+  a.peek=beat(1.37,1.77,2.63,2.96);
+  a.crouch=.47*a.cover-.17*a.peek;
+  a.squint=beat(.37,.58,3.25,3.68);
+  a.gaze=.81*a.peek;a.faceAngle=-.19*a.peek;a.faceX=6*a.peek;
+  a.ear=.66*beat(1.04,1.18,1.25,1.48);
+ }else if(key==='smile'){
+  const rub=beat(.16,.60,1.34,1.99);
+  a.smile=beat(.13,.4,1.22,1.89);a.squint=a.smile;
+  a.faceAngle=-.21*rub+.06*beat(1.33,1.67,1.73,2.16);
+  a.faceX=-8*rub;a.faceY=5*beat(.03,.2,.26,.49)-6*rub;
+  a.ear=-1.29*rub;a.tail=.42*beat(.31,.89,1.21,1.87);
+ }else if(key==='atlas'){
+  a.map=1;a.gaze=sin(t*2.5);a.gazeY=1;a.dip=.15+.05*sin(t*2.2);
+  a.faceAngle=.08*sin(t*2.2);a.ear=.36*sin(t*4.4-.6);
+ }else if(key==='stretch'){
+  a.stretch=beat(.33,1.17,1.84,2.64);
+  a.loaf=.78*beat(.18,.87,1.95,2.88);
+  a.squint=beat(.38,.84,2.06,2.48);
+  a.yawn=beat(.62,1.24,1.52,2.12);
+  a.ear=-.92*a.stretch;a.faceY=-4*beat(2.31,2.68,2.77,3.16);
+ }else if(key==='nap'||key==='roll'||key==='flop'){
+  const end=cycles[key],rise=smooth(end-1,end-.06,t);
+  a.loaf=smooth(.08,.71,t)*(1-rise);
+  a.lids=1-beat(.41,.82,end-1.36,end-.94);
+  a.gaze=0;a.gazeY=.46*(1-a.loaf);
+  a.stretch=.45*beat(.03,.43,.51,.89)+.46*beat(end-1.28,end-.92,end-.77,end-.23);
+  if(key==='roll'){
+   // Watch the tip curl in, gather it to the chest, rock once, then let it go.
+   a.hug=beat(.71,1.46,3.19,4.04);
+   a.fore=beat(.85,1.35,3.07,3.71);
+   a.roll=beat(1.31,1.98,2.08,2.72)+.42*beat(2.63,2.94,3.02,3.46);
+   a.kick=beat(1.5,1.92,1.99,2.36)+.57*beat(2.46,2.7,2.78,3.07);
+   a.lids=1-beat(1.09,1.39,3.44,3.85);
+   a.gaze=beat(.21,.58,1.39,1.6)+.7*beat(3.18,3.53,3.97,4.46);
+   a.smile=.78*a.hug;
+  }else if(key==='flop'){
+   // Draw the near paw under the chin before rolling away from the viewer.
+   a.fore=.78*beat(.68,1.09,1.33,1.77)+.53*beat(3.07,3.34,3.51,3.83);
+   a.turn=beat(1.13,1.94,2.72,3.58);
+   a.kick=.83*beat(1.28,1.67,1.7,2.14)+.48*beat(2.83,3.09,3.12,3.45);
+   a.faceAngle=.16*beat(.68,1.06,1.16,1.46);
   }
-  wasRig=s.rig;lastTime=s.t;if(!isScare)lastIndex=i;
-  if(isScare){
-   if(s.t===entered){join(g,from,target,0);return}
-   const low=s.startle.clip==='roll';
-   if(age<.24){
-    paintStartle(target,age,low ? .92*(1-smooth(.025,.24,age)) : 0,catchFace);
-    join(g,from,target,smooth(.012,.158,age),catchFace);
-   }else if(age>.60){paintStartle(c,age,0,null,s)}
-   else render(c,img,a,i,s);
-   return key;
-  }
-  const u=span?smooth(0,span,s.t-entered):1;
-  if(u>=1){span=0;render(c,img,a,i,s);return key}
-  if(u===0){g.clearRect(0,0,290,236);g.drawImage(from,0,0,290,236);return}
-  let src=from;
-  if(fromRig){paint(posed,prepareRig(fromRig,key,smooth(0,.59,u)));src=posed}
-  const dest=a||departed==='startle'?s:prepareRig(s,departed,1-smooth(.55,1,u));render(target,img,a,i,dest);
-  join(g,src,target,smooth(.19,.81,u));
  }
- display.canStartle=()=>reactionReady;
- return display;
+}
+
+const jointRates={phones:6,beatHop:21,nod:17,tailSide:12,gaze:25,gazeY:24,lids:23,squint:31,hop:35,slide:35,crouch:23,leafX:50,leafY:50,
+ roll:13,turn:15,fore:14,kick:16,hug:13,loaf:12,ear:18,keyL:40,keyR:40,poke:18,push:13,ink:22};
+function followPose(a,dt){
+ for(const key of Object.keys(a)){
+  const rate=jointRates[key] ?? (s.startle?21:10);
+  s.rig[key]+=(a[key]-s.rig[key])*(-Math.expm1(-rate*dt));
+ }
+ advanceTail(dt);
+}
+
+function drawPet(canvas){
+ const rect=canvas.getBoundingClientRect();
+ const w=Math.round(rect.width*devicePixelRatio),h=Math.round(rect.height*devicePixelRatio);
+ if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h}
+ paint(canvas,s);
 }

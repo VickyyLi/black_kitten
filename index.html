@@ -56,7 +56,7 @@
    <section class="card tasks">
     <div class="heading">
      <h2><svg><use href="#book"/></svg>任务簿</h2>
-     <div class="segmented"><button id="demo" aria-pressed="true">模拟</button><button id="live" aria-pressed="false">本机</button></div>
+     <div class="segmented"><button id="demo" aria-pressed="true">模拟</button><button id="live" aria-pressed="false">联动</button></div>
     </div>
     <div id="queue" aria-live="polite">
      <div><span>进行中</span> <span class="sr-only" id="queueIDs"></span><strong id="busyCount">0</strong></div>
@@ -68,11 +68,20 @@
      <button id="guide">接入说明</button>
     </div>
     <div id="jobs"></div>
+    <div id="sources"></div>
    </section>
    <section class="card songs">
     <div class="heading">
-     <h2><svg><use href="#ear"/></svg>耳机歌签</h2>
-     <button id="nextSong"><svg><use href="#again"/></svg>换一首</button>
+     <h2><svg><use href="#ear"/></svg>小黑电台</h2>
+     <button id="library">选歌</button>
+     <button id="nextSong"><svg><use href="#again"/></svg>换推荐</button>
+    </div>
+    <div class="local-audio">
+     <audio id="audio" preload="none" src="desktop/Music/window.mp3" loop></audio>
+     <button id="listen" class="icon" aria-label="播放音乐" title="播放音乐"><svg><use href="#go"/></svg></button>
+     <div><strong id="tune">窗边小憩</strong><span id="audioStatus" role="status">内置音乐 · 循环播放</span></div>
+     <input id="localTrack" type="file" accept="audio/*" hidden>
+     <button id="chooseMusic">本地音乐</button><button id="restoreMusic" hidden>内置</button>
     </div>
     <div class="track">
      <div class="album" aria-hidden="true"><div></div></div>
@@ -89,7 +98,7 @@
  <section class="card moves">
   <div class="heading">
    <h2><svg><use href="#paw"/></svg>动作放映室</h2>
-   <div class="segmented"><button id="gifs" aria-pressed="true">原版表情</button><button id="extras" aria-pressed="false">小动作</button></div>
+   <div class="segmented"><button id="gifs" aria-pressed="true">连续动作</button><button id="extras" aria-pressed="false">小动作</button></div>
    <button id="catch"><svg><use href="#eye"/></svg>抓现行</button>
   </div>
   <div id="tryGifs" class="posters"></div>
@@ -97,22 +106,51 @@
  </section>
  <footer>轻点小黑和它互动<span>·</span>模拟模式不会读取或修改真实任务</footer>
 </main>
+<dialog id="libraryDialog" aria-labelledby="musicTitle">
+ <div class="heading"><h2 id="musicTitle"><svg><use href="#ear"/></svg>小黑电台</h2>
+  <button class="icon" id="closeLibrary" aria-label="收起选歌"><svg><use href="#x"/></svg></button>
+ </div>
+ <div id="platforms" class="segmented" aria-label="选歌来源">
+  <button data-source="local">我的音乐</button><button data-source="apple">Apple Music</button>
+  <button data-source="netease">网易云</button><button data-source="bili">哔哩哔哩</button>
+ </div>
+ <div id="appleModes" class="segmented" hidden>
+  <button id="macLibrary">我的资料库</button><button id="applePreview">网页试听</button>
+  <button id="macCatalog">在「音乐」中搜索 ↗</button>
+ </div>
+ <div id="macPlayer" class="local-audio" hidden>
+  <div><strong id="macTitle">Mac 上的「音乐」</strong><span id="macArtist">Apple Music</span></div>
+  <button data-command="previous">上一首</button><button data-command="toggle">播放 / 暂停</button><button data-command="next">下一首</button>
+ </div>
+ <div id="nowLocal" class="local-audio">
+  <button id="playLocal" class="icon"><svg><use href="#go"/></svg></button>
+  <div><strong id="localName"></strong><span id="localState"></span></div>
+  <button id="importLocal">打开文件</button>
+ </div>
+ <div id="stream" hidden>
+  <div class="heading"><strong id="streamTitle"></strong><a id="original" target="_blank" rel="noopener noreferrer">去平台 ↗</a><button id="stopStream">停止</button></div>
+  <div id="embed"></div>
+  <p id="limits"></p>
+ </div>
+ <form id="findMusic" hidden>
+  <input id="query" type="search" aria-label="搜索歌名、歌手或粘贴链接" autocomplete="off" required>
+  <button type="submit">搜索</button>
+ </form>
+ <p id="collectionHint" role="status"></p>
+ <div id="choices"></div>
+</dialog>
 <dialog id="prefs">
  <div class="heading"><h2>偏好设置</h2><button id="close" class="icon" aria-label="关闭"><svg><use href="#x"/></svg></button></div>
  <label>场景外观<select id="appearance"><option value="day">日间</option><option value="night">夜间</option><option value="auto">跟随系统</option></select></label>
  <label>音乐平台<select id="player"></select></label>
- <label>本机任务来源<select id="provider"></select></label>
+ <label>任务来源<select id="provider"></select></label>
  <details id="instructions"><summary>如何接入本机任务？</summary>
-  <p>在仓库目录运行以下命令，打开终端显示的地址，选择「本机」。</p>
-  <code>python3 desktop/preview.py</code>
-  <p>在另一终端通过包装命令运行一次任务，例如</p>
-  <code>python3 desktop/desk_event.py --source agy --run agy</code>
-  <p>Codex、Claude Code 等可按 README 配置逐轮事件。本机模式只读任务状态。切换到模拟模式即可点播动作。</p>
+  <p>Mac 上双击「值班小猫.app」即可自动连接。使用网页时双击项目下的「启动值班室.command」，浏览器会自动进入联动模式。关闭启动窗口可停止服务。</p>
+  <p>桌面会话读取本机状态，云端跟随 Codex 桌面版收到的活动和完成事件。请保持客户端打开。其他工具的接入方式见 README。</p>
  </details>
- <p>偏好和红心只保存在本浏览器。歌签会打开所选平台，不会打断当前播放。</p>
+ <p>偏好和红心只保存在本浏览器。播放键循环播放内置曲或你选择的本地文件。推荐歌签会打开所选平台。</p>
 </dialog>
-<script src="stickers/clips.js"></script><script src="stickers/startle.js"></script>
 <script src="rig.js"></script><script src="motion.js"></script><script src="pose-player.js"></script>
-<script src="story.js"></script>
+<script src="story.js"></script><script src="library.js"></script>
 </body>
 </html>

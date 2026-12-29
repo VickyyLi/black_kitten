@@ -322,6 +322,24 @@ final class Mailbag{
         guard letters[i].isFavorite != favorite else{return true}
         var v=letters;v[i].favorite=favorite ? true:nil;return updateShelf(v,at:now)
     }
+    func outingPlace()->Place? {
+        expireDue()
+        let visited=Set(letters.map{$0.id})
+        return places.filter{!visited.contains($0.id)}.randomElement()
+    }
+    func bringPostcard(from place:Place)->Bool {
+        guard !archiveProblem,unreadCount<3,let i=place.notes.indices.randomElement() else{return false}
+        let edition=LetterEdition(version:2,uid:UUID(),body:place.notes[i],insert:.empty,
+                                  storyKey:nil,paperKey:nil,hook:nil,parent:nil)
+        return append(Letter(id:place.id,note:i,sent:Date(),read:false,destination:place,edition:edition))
+    }
+    private func append(_ letter:Letter)->Bool {
+        guard let edition=letter.edition,let place=letter.destination else{return false}
+        let updated=letters+[letter]
+        guard write(updated,retired) else{return false}
+        letters=updated;unreadCount+=1;past.remember(edition,at:place)
+        return true
+    }
     func deliver()->Bool{
         expireDue()
         guard !archiveProblem,unreadCount<3,let writer=writer,let place=nextStop,let site=place.origin else{return false}
@@ -335,10 +353,7 @@ final class Mailbag{
             guard let edition=writer.seal(at:place,intent:choice,past:past,using:&rng) else{retryWriting=now+3;return false}
             pending=Letter(id:place.id,note:0,sent:Date(),read:false,destination:place,edition:edition)
         }
-        guard let l=pending,let ed=l.edition else{return false}
-        let updated=letters+[l]
-        guard write(updated,retired) else{retryWriting=now+3;return false}
-        letters=updated;unreadCount+=1;past.remember(ed,at:place)
+        guard let letter=pending,append(letter) else{retryWriting=now+3;return false}
         discardPreparedStop();return true
     }
 }
@@ -514,7 +529,7 @@ final class Album:NSViewController{
         else{text("小黑邮局   /   未读来信",16,221,220,21,13,bold:true)}
         _=button("×",278,220,26,24,#selector(closeIt),plain:true)
         let items=pages
-        guard let current=selected ?? items.first,let position=items.firstIndex(of:current) else{text("✉",136,124,64,45,34);text(history ? "读过的信，会好好收在这里。":"书包里还没有新信。",46,75,250,28,15);return}
+        guard let current=selected ?? items.first,let position=items.firstIndex(of:current) else{text("✉",136,124,64,45,34);text(history ? "读过的信，会好好收在这里。":"点「出游」，小黑会带回明信片。",28,75,270,28,15);return}
         selected=current;index=position
         let l=bag.letters[current];guard let edition=l.edition,let place=l.destination ?? bag.places.first(where:{$0.id==l.id}) else{return}
         favoriteButton(l,187,218,compact:false)
