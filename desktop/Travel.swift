@@ -1,26 +1,46 @@
 import AppKit
 import MapKit
 
-// now is elapsed awake time; calendar time is used only for the postmark.
+// A trip's deadline starts with a confirmed map pin and actual departure.
 struct TripClock {
     var randomDelay:(ClosedRange<Double>)->Double = { Double.random(in:$0) }
-    private(set) var away=false
-    var start:Double?, leave=0.0, next=600.0, returnAt=Double.infinity
-    mutating func reset(){start=nil;away=false;returnAt = .infinity}
-    mutating func step(_ now:Double,busy:Bool,count:Int,stampReady:Bool=true)->Bool{
-        if busy {reset();return false}
-        if start==nil{start=now;leave=randomDelay(90...420);next=600}
-        let age=now-start!
-        if age>=returnAt{away=false;returnAt = .infinity}
-        if age>=leave{away=true;leave = .infinity;if count>=3{returnAt=age+randomDelay(60...180)}}
-        if count>=3 && age>=next{next=(floor(age/600)+1)*600}
-        guard stampReady && count<3 && age>=next else{return false}
-        return true
+    enum Event { case none, findRoute, departed(Int), returned(Place?) }
+    private enum Phase { case home, waiting(Double), outside(Place,Double,Bool) }
+    private var phase:Phase = .home, sleptAt:Double?, usedFullBagWalk=false
+    var departure:Double?{if case let .waiting(due)=phase{return due};return nil}
+    var returnAt:Double?{if case let .outside(_,due,_)=phase{return due};return nil}
+    var away:Bool{returnAt != nil}
+    mutating func reset(){phase = .home;usedFullBagWalk=false;sleptAt=nil}
+    mutating func pause(_ now:Double){if sleptAt==nil{sleptAt=now}}
+    mutating func resume(_ now:Double){
+        guard let start=sleptAt else{return};sleptAt=nil
+        let elapsed=max(0,now-start)
+        switch phase{
+        case .waiting(let due):phase = .waiting(due+elapsed)
+        case let .outside(place,due,post):phase = .outside(place,due+elapsed,post)
+        case .home:break
+        }
     }
-    mutating func posted(_ now:Double,count:Int){
-        guard let start=start else{return};let age=now-start
-        next=(floor(age/600)+1)*600
-        if count==3{returnAt=age+1;leave=returnAt+randomDelay(90...420)}
+    mutating func step(_ now:Double,busy:Bool,count:Int,route:Place?)->Event{
+        guard sleptAt==nil else{return .none}
+        if busy{reset();return .none}
+        if count<3{usedFullBagWalk=false}
+        switch phase{
+        case .home:
+            if !usedFullBagWalk{phase = .waiting(now+randomDelay(90...420))}
+        case .waiting(let due):
+            guard now>=due else{break}
+            guard let place=route,let journey=place.journey else{return .findRoute}
+            let post=count<3
+            if !post{usedFullBagWalk=true}
+            phase = .outside(place,now+Double(journey.seconds),post)
+            return .departed(journey.band)
+        case let .outside(place,due,post):
+            guard now>=due else{break}
+            phase = .home
+            return .returned(post && count<3 ? place:nil)
+        }
+        return .none
     }
 }
 struct PostOrigin:Codable{
@@ -65,6 +85,7 @@ struct OriginLedger{
     }
 }
 struct Place:Codable{let id,city,country,zone,stamp,icon:String;let notes:[String];var latitude:Double?,longitude:Double?,countryCode:String?,origin:PostOrigin?,visit:PostOrigin?
+    var journey:TravelRoute?
     var mapURL:URL?{
         guard let a=origin?.latitude ?? latitude,let b=origin?.longitude ?? longitude else{return nil}
         var c=URLComponents(string:"https://www.google.com/maps/search/")!
@@ -111,40 +132,44 @@ enum OriginSearch{
         let addr=mark.subThoroughfare.flatMap{n in mark.thoroughfare.map{[mark.isoCountryCode ?? "",mark.locality ?? addressCity ?? "",$0,n].joined(separator:" ")}}
         return PostOrigin(name:name,kind:category == .postOffice ? "邮局":"景点",latitude:pt.coordinate.latitude,longitude:pt.coordinate.longitude,identifiers:ids,address:addr,siteType:type,countryCode:mark.isoCountryCode,locality:mark.locality)
     }
-    static func walk(from office:PostOrigin,done:@escaping([PostOrigin])->Void){
+    @MainActor static func walk(from office:PostOrigin) async -> [PostOrigin] {
         let q=MKLocalPointsOfInterestRequest(center:CLLocationCoordinate2D(latitude:office.latitude,longitude:office.longitude),radius:1000)
         var types=mailingTypes.filter{$0 != .postOffice}
         if #available(macOS 15,*){types += [.landmark,.castle,.fortress]}
         q.pointOfInterestFilter=MKPointOfInterestFilter(including:types)
-        let search=MKLocalSearch(request:q),until=ProcessInfo.processInfo.systemUptime+2.5
-        let timeout=DispatchWorkItem{search.cancel()}
-        DispatchQueue.main.asyncAfter(deadline:.now()+2.5,execute:timeout)
-        search.start{response,_ in
-            timeout.cancel()
-            guard ProcessInfo.processInfo.systemUptime<=until else{return}
-            done((response?.mapItems ?? []).compactMap{mapSite($0,addressCity:office.locality)})
-        }
+        let search=MKLocalSearch(request:q)
+        let response=await travelMapResult(seconds:2.5,cancel:{search.cancel()},{try await search.start()})
+        return (response?.mapItems ?? []).compactMap{mapSite($0,addressCity:office.locality)}
     }
-    static func find(lat:Double,lon:Double,city:String,countryCode:String?,excluding past:OriginLedger,done:@escaping(PostOrigin?,[PostOrigin])->Void){
-        let center=CLLocation(latitude:lat,longitude:lon)
+    @MainActor static func find(in city:TravelCity,from home:CLLocationCoordinate2D,band:Int,excluding past:OriginLedger) async -> (Place,[PostOrigin])? {
+        let center=CLLocation(latitude:city.point.latitude,longitude:city.point.longitude)
         let q=MKLocalPointsOfInterestRequest(center:center.coordinate,radius:3000)
         q.pointOfInterestFilter=MKPointOfInterestFilter(including:mailingTypes)
         let search=MKLocalSearch(request:q)
-        search.start{response,_ in
-            let sites=(response?.mapItems ?? []).filter{($0.pointOfInterestCategory.map(mailingTypes.contains) ?? false)}.compactMap{mapSite($0,addressCity:city)}.filter{s in
-                (countryCode==nil || s.countryCode==countryCode) && CLLocation(latitude:s.latitude,longitude:s.longitude).distance(from:center)<=3000
+        let response=await travelMapResult(cancel:{search.cancel()},{try await search.start()})
+        let sites=(response?.mapItems ?? []).filter{$0.pointOfInterestCategory.map(mailingTypes.contains) ?? false}
+            .compactMap{mapSite($0,addressCity:city.name)}.filter{
+                $0.countryCode==city.code && CLLocation(latitude:$0.latitude,longitude:$0.longitude).distance(from:center)<=3000
             }
-            if let site=pick(sites,excluding:past){done(site,sites);return}
-            nearbyArticles(lat:lat,lon:lon,city:city,excluding:past,done:done)
+        func destination(_ sites:[PostOrigin])->(Place,[PostOrigin])?{
+            func route(_ s:PostOrigin)->TravelRoute?{TravelRoute(from:home,to:.init(latitude:s.latitude,longitude:s.longitude),band:band)}
+            guard let site=pick(sites.filter{route($0) != nil},excluding:past),let journey=route(site) else{return nil}
+            let p=Place(id:city.id,city:site.locality ?? city.name,country:city.country,zone:city.zone,stamp:"旅行爪印",icon:"🐾",notes:[],
+                        latitude:site.latitude,longitude:site.longitude,countryCode:city.code,origin:site,journey:journey)
+            return (p,sites)
         }
+        if let found=destination(sites){return found}
+        guard !Task.isCancelled else{return nil}
+        let articles=await nearbyArticles(lat:city.point.latitude,lon:city.point.longitude,city:city.name)
+        return destination(articles)
     }
-    static func nearbyArticles(lat:Double,lon:Double,city:String,excluding past:OriginLedger,done:@escaping(PostOrigin?,[PostOrigin])->Void){
+    private static func nearbyArticles(lat:Double,lon:Double,city:String) async -> [PostOrigin]{
         var u=URLComponents(string:"https://en.wikipedia.org/w/api.php")!
         u.queryItems=[("action","query"),("format","json"),("list","geosearch"),("gscoord","\(lat)|\(lon)"),("gsradius","3000"),("gslimit","100")].map{URLQueryItem(name:$0.0,value:$0.1)}
         var req=URLRequest(url:u.url!);req.timeoutInterval=12
-        URLSession.shared.dataTask(with:req){data,response,_ in
-            let rows=(response as? HTTPURLResponse)?.statusCode==200 ? data.flatMap{try? JSONDecoder().decode(Nearby.self,from:$0)}?.query.geosearch ?? []:[]
-            let sites=rows.compactMap{r->PostOrigin? in
+        guard let (data,response)=try? await URLSession.shared.data(for:req),(response as? HTTPURLResponse)?.statusCode==200,
+              let rows=(try? JSONDecoder().decode(Nearby.self,from:data))?.query.geosearch else{return []}
+        return rows.compactMap{r->PostOrigin? in
                 let n=r.title.lowercased()
                 guard r.dist<=3000,abs(r.lat)<=90,abs(r.lon)<=180,
                       n.range(of:#"\b(battle|siege|attack|bombing|shooting|fire|massacre|district|station|election|protest|list|former|demolished|closed)\b"#,options:.regularExpression)==nil else{return nil}
@@ -152,8 +177,51 @@ enum OriginSearch{
                 guard office || n.range(of:#"\b(museum|gallery|cathedral|shrine|temple|castle|palace|botanical gardens?|aquarium|zoo|national park)\b"#,options:.regularExpression) != nil else{return nil}
                 let aliases=[", "+city," ("+city+")"].filter{r.title.hasSuffix($0)}.map{String(r.title.dropLast($0.count))}
                 return PostOrigin(name:r.title,kind:office ? "邮局":"景点",latitude:r.lat,longitude:r.lon,identifiers:["wikipedia:en:"+String(r.pageid)],aliases:aliases,siteType:office ? .postOffice:StopKind.article(r.title))
-            };DispatchQueue.main.async{done(pick(sites,excluding:past),sites)}
-        }.resume()
+        }
+    }
+    private static func cities() async -> [TravelCity] {
+        let abc="abcdefghijklmnopqrstuvwxyz",consonants="bcdfghjklmnpqrstvwxyz",vowels="aeiou"
+        let pools=Int.random(in:0..<5)==0 ? [abc,abc,abc]:[consonants,vowels,consonants]
+        let fragment=String(pools.map{$0.randomElement()!})
+        let url=URL(string:"https://geocoding-api.open-meteo.com/v1/search?name="+fragment+"&count=100&language=zh&format=json")!
+        var req=URLRequest(url:url);req.timeoutInterval=9
+        guard let (data,response)=try? await URLSession.shared.data(for:req),(response as? HTTPURLResponse)?.statusCode==200,
+              let hits=(try? JSONDecoder().decode(Lookup.self,from:data))?.results else{return []}
+        return hits.compactMap{h in
+            let code=h.feature_code ?? "",pin=CLLocationCoordinate2D(latitude:h.latitude,longitude:h.longitude)
+            guard ["PPL","PPLC","PPLA","PPLA2","PPLA3","PPLA4"].contains(code),
+                  (h.population ?? 0)>=10000 || code=="PPLC" || code=="PPLA",
+                  !h.name.isEmpty,CLLocationCoordinate2DIsValid(pin),let country=h.country,let zone=h.timezone,let region=h.country_code else{return nil}
+            return TravelCity(id:"geo-"+String(h.id),name:h.name,country:country,code:region,zone:zone,point:pin)
+        }
+    }
+    @MainActor static func journey(from home:TravelCity,band:Int,excluding past:OriginLedger) async -> (Place,[PostOrigin])?{
+        let target=TravelRoute.randomTarget(from:home.point,band:band)
+        var attempts=3
+        if band==5 && Int.random(in:0..<6)==0{
+            let opposite=home.otherSide()
+            if let site=opposite.origin,!past.contains(site){return (opposite,[])}
+            attempts-=1
+        }
+        if band==0 {
+            // Always keep a lookup at the public city centre for the last attempt.
+            for pin in [target,TravelRoute.randomTarget(from:home.point,band:0)]{
+                guard !Task.isCancelled else{return nil}
+                if let city=await TravelCity.lookup(at:pin,cityCenter:false),
+                   let stop=await find(in:city,from:home.point,band:band,excluding:past){return stop}
+            }
+            guard !Task.isCancelled else{return nil}
+            return await find(in:home,from:home.point,band:band,excluding:past)
+        }
+        let catalog=await cities()
+        let nearby=catalog.filter{TravelRoute(from:home.point,to:$0.point,band:band) != nil}
+            .sorted{TravelRoute.distance($0.point,target)<TravelRoute.distance($1.point,target)}
+        for candidate in nearby.prefix(attempts-1){
+            guard !Task.isCancelled else{return nil}
+            if let stop=await find(in:candidate,from:home.point,band:band,excluding:past){return stop}
+        }
+        guard !Task.isCancelled,let city=await TravelCity.lookup(at:target,cityCenter:false) else{return nil}
+        return await find(in:city,from:home.point,band:band,excluding:past)
     }
 }
 final class Mailbag{
@@ -174,51 +242,47 @@ final class Mailbag{
         "邮递员问我寄给谁。我在桌角的形状上，认真画了一个你。",
         "这行字是头顶那只写的。我只负责踮脚。——小黑"
     ]
-    var nextStop:Place?, fetching=false,retryAt=0.0
-    private var walkToken:UUID?
-    private func prepare(_ place:Place,peers:[PostOrigin]){
-        guard let site=place.origin,!shelfOrigins.contains(site) else{return}
-        var p=place;walkToken=nil
-        p.visit=writer?.atlas.nearby(p,among:peers)
-        nextStop=p // The optional walk never holds up a due letter.
-        guard p.visit==nil,writer?.atlas.canLookAround(p)==true,let office=p.origin else{return}
-        let token=UUID();walkToken=token
-        OriginSearch.walk(from:office){[weak self] sites in self?.finishWalk(token,sites:sites)}
+    private let bands:TravelBands
+    private(set) var nextStop:Place?, retryAt=0.0
+    private var arrival:Place?, scoutID:UUID?, scouting:Task<Void,Never>?, locator:TravelCityLocator?
+    @MainActor func cancelScout(){
+        scoutID=nil;scouting?.cancel();scouting=nil;locator?.cancel();locator=nil;nextStop=nil
     }
-    private func finishWalk(_ token:UUID,sites:[PostOrigin]){
-        guard walkToken==token,intent==nil,pending==nil,let p=nextStop else{return}
-        walkToken=nil;nextStop?.visit=writer?.atlas.nearby(p,among:sites)
-    }
-    func scout(_ now:Double){
-        guard !archiveProblem,writer != nil,unreadCount<3,nextStop==nil,!fetching,now>=retryAt else{return}
+    @MainActor func scout(){
+        guard !archiveProblem,let writer=writer,arrival==nil,nextStop==nil,scoutID==nil,
+              ProcessInfo.processInfo.systemUptime>=retryAt else{return}
         expireDue()
-        fetching=true
-        // Mix pronounceable fragments with unrestricted letters; no packaged destination list.
-        let abc="abcdefghijklmnopqrstuvwxyz", consonants="bcdfghjklmnpqrstvwxyz", vowels="aeiou"
-        let pools=Int.random(in:0..<5)==0 ? [abc,abc,abc]:[consonants,vowels,consonants]
-        let fragment=String(pools.map{$0.randomElement()!})
-        let url=URL(string:"https://geocoding-api.open-meteo.com/v1/search?name="+fragment+"&count=100&language=zh&format=json")!
-        var req=URLRequest(url:url);req.timeoutInterval=9
-        URLSession.shared.dataTask(with:req){data,response,_ in
-            let ok=(response as? HTTPURLResponse)?.statusCode==200
-            let hits=ok ? (data.flatMap{try? JSONDecoder().decode(Lookup.self,from:$0)}?.results ?? []):[]
-            DispatchQueue.main.async{
-                self.fetching=false;self.retryAt=now+(ok ? 10:60)
-                let eligible=hits.filter{h in
-                    let code=h.feature_code ?? ""
-                    return (code=="PPL" || ["PPLC","PPLA","PPLA2","PPLA3","PPLA4"].contains(code)) && ((h.population ?? 0)>=10000 || code=="PPLC" || code=="PPLA") && h.country != nil && h.timezone != nil
-                }
-                guard let h=eligible.randomElement() else{return}
-                self.fetching=true
-                OriginSearch.find(lat:h.latitude,lon:h.longitude,city:h.name,countryCode:h.country_code,excluding:self.shelfOrigins){site,peers in
-                    self.fetching=false;guard let site=site else{self.retryAt=now+45;return}
-                    self.prepare(Place(id:"geo-"+String(h.id),city:h.name,country:h.country!,zone:h.timezone!,stamp:"旅行爪印",icon:"🐾",notes:[],latitude:h.latitude,longitude:h.longitude,countryCode:h.country_code,origin:site),peers:peers)
-                }
+        let id=UUID(),fix=TravelCityLocator(),band=bands.next()
+        scoutID=id;locator=fix
+        scouting=Task{ @MainActor [weak self] in
+            guard let self=self else{return}
+            defer{if self.scoutID==id{self.scoutID=nil;self.locator=nil;self.scouting=nil}}
+            let home=await fix.currentCity()
+            guard self.scoutID==id,!Task.isCancelled else{return}
+            guard let home=home else{self.deferBand(band);return}
+            let found=await OriginSearch.journey(from:home,band:band,excluding:self.shelfOrigins)
+            guard self.scoutID==id,!Task.isCancelled else{return}
+            guard var (place,peers)=found,let site=place.origin else{self.deferBand(band);return}
+            place.visit=writer.atlas.nearby(place,among:peers)
+            if place.visit==nil,writer.atlas.canLookAround(place){
+                peers=await OriginSearch.walk(from:site)
+                place.visit=writer.atlas.nearby(place,among:peers)
             }
-        }.resume()
+            guard self.scoutID==id,!Task.isCancelled else{return}
+            guard !self.shelfOrigins.contains(site) else{self.deferBand(band);return}
+            self.nextStop=place
+        }
+    }
+    private func deferBand(_ band:Int){
+        bands.finish(band,departed:false);retryAt=ProcessInfo.processInfo.systemUptime+60
+    }
+    func departed(_ band:Int){bands.finish(band,departed:true);nextStop=nil}
+    func arrived(_ place:Place){
+        guard arrival==nil,unreadCount<3,let site=place.origin,!shelfOrigins.contains(site) else{return}
+        arrival=place
     }
     init(dir:URL,store:UserDefaults){
-        self.dir=dir;self.store=store
+        self.dir=dir;self.store=store;self.bands=TravelBands(store:store)
         places=(try? JSONDecoder().decode([Place].self,from:Data(contentsOf:dir.appendingPathComponent("places.json")))) ?? []
         writer=LetterWriter(dir:dir)
         do{
@@ -269,7 +333,7 @@ final class Mailbag{
         past=InkHistory(retired:retired)
         for l in letters{if let ed=l.edition,let p=destination(l){past.remember(ed,at:p)}}
     }
-    private func discardPreparedStop(){nextStop=nil;pending=nil;intent=nil;walkToken=nil;retryWriting=0}
+    private func clearArrival(){arrival=nil;pending=nil;intent=nil;retryWriting=0}
     private func reindexShelf(){
         shelfOrigins=OriginLedger();nextExpiry=nil;unreadCount=0
         for l in letters{
@@ -277,7 +341,10 @@ final class Mailbag{
             if let site=destination(l)?.origin{shelfOrigins.add(site)}
             if let due=l.expiresAt{nextExpiry=min(nextExpiry ?? due,due)}
         }
-        if let s=nextStop?.origin,shelfOrigins.contains(s){discardPreparedStop()}
+        if let p=nextStop,let s=p.origin,shelfOrigins.contains(s){
+            nextStop=nil;if let band=p.journey?.band{deferBand(band)}
+        }
+        if let s=arrival?.origin,shelfOrigins.contains(s){clearArrival()}
         if let choice=intent,let parent=choice.parent,!letters.contains(where:{$0.edition?.uid==parent && $0.read}){
             intent=LetterIntent(hasSlip:choice.hasSlip,parent:nil,hook:nil);pending=nil
         }
@@ -341,10 +408,9 @@ final class Mailbag{
         return true
     }
     func deliver()->Bool{
+        guard let place=arrival else{return false}
         expireDue()
-        guard !archiveProblem,unreadCount<3,let writer=writer,let place=nextStop,let site=place.origin else{return false}
-        walkToken=nil
-        if shelfOrigins.contains(site){discardPreparedStop();return false}
+        guard !archiveProblem,unreadCount<3,let writer=writer,let site=place.origin,!shelfOrigins.contains(site) else{clearArrival();return false}
         let now=ProcessInfo.processInfo.systemUptime
         guard now>=retryWriting else{return false}
         if pending==nil{
@@ -354,7 +420,7 @@ final class Mailbag{
             pending=Letter(id:place.id,note:0,sent:Date(),read:false,destination:place,edition:edition)
         }
         guard let letter=pending,append(letter) else{retryWriting=now+3;return false}
-        discardPreparedStop();return true
+        clearArrival();return true
     }
 }
 final class BagButton:NSButton{
@@ -540,11 +606,11 @@ final class Album:NSViewController{
                 let sky=NSBox(frame:image.frame);sky.boxType = .custom;sky.fillColor=col(0xdce9dc);sky.borderColor=col(0xa9bca9);view.addSubview(sky)
                 text("小 黑 航 空   /   PAR AVION",32,180,218,24,12,bold:true)
                 text(place.city,30,115,243,55,25,bold:true)
-                if let origin=place.origin{text("寄自 · "+origin.name,30,78,175,43,12,bold:true);view.subviews.last?.toolTip=origin.name}
+                if let origin=place.origin{text("寄自 · "+origin.name,30,78,175,43,12,bold:true);view.subviews.last?.toolTip=place.journey.map{origin.name+" · "+$0.hint} ?? origin.name}
                 else{text(String(format:"%.2f° %@   ·   %.2f° %@",abs(lat),lat<0 ? "S":"N",abs(lon),lon<0 ? "W":"E"),30,84,174,27,12)}
                 text("🐾",252,172,46,38,25)
             }else{image.image=NSImage(contentsOf:bag.dir.appendingPathComponent(place.id+".svg"));view.addSubview(image)}
-            text(place.city+" · "+place.country,16,47,200,24,16,bold:true);text(f.string(from:l.sent),211,48,92,21,12)
+            text(place.country.isEmpty ? place.city:place.city+" · "+place.country,16,47,200,24,16,bold:true);text(f.string(from:l.sent),211,48,92,21,12)
         }else{
             text("寄给桌边的你：",17,179,190,28,16,bold:true)
             postmark(place,NSRect(x:248,y:163,width:52,height:52))
@@ -561,7 +627,7 @@ final class Album:NSViewController{
                 slip.target=self;slip.action=#selector(liftStamp);view.addSubview(slip)
             }
         }
-        if !back && place.mapURL != nil{_=button("看地图 ↗",209,83,78,24,#selector(mapIt))}
+        if !back && place.mapURL != nil{let map=button("看地图 ↗",209,83,78,24,#selector(mapIt));map.toolTip=place.journey?.hint}
         if footnote{
             for v in view.subviews{v.setFrameOrigin(NSPoint(x:v.frame.minX,y:v.frame.minY+24))}
             if returnTo != nil{_=button("↩ 回到续信",15,43,285,23,#selector(resumeSequel),plain:true)}

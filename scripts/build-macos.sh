@@ -13,7 +13,7 @@ mkdir -p "$work/swift" "$bin" "$res/Character" "$res/Bags" "$res/Hei" "$res/Work
 
 # Swift requires the file containing the top-level AppKit entry point to be main.swift.
 install -m 644 "$src/DutyCat.swift" "$work/swift/main.swift"
-install -m 644 "$src"/{CodexFeed,DailyRecommendations,NetEaseFavorites,Music,LetterWriter,PostcardStop,Travel,Workbench}.swift "$work/swift/"
+install -m 644 "$src"/{CodexFeed,DailyRecommendations,NetEaseFavorites,Music,LetterWriter,PostcardStop,Travel,TravelRoute,Workbench}.swift "$work/swift/"
 (
   cd "$work/swift"
   xcrun --sdk macosx swiftc -O -module-name DutyCat -target "$arch-apple-macos26.0" \

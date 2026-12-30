@@ -2,6 +2,7 @@ import AppKit
 import WebKit
 import SQLite3
 import ApplicationServices
+import CoreLocation
 
 let app = NSApplication.shared
 let defaults = UserDefaults.standard
@@ -47,6 +48,7 @@ final class Cat:NSView,WKNavigationDelegate,NSMenuDelegate{
         if pop.isShown{album.render()}
     }
     private var outing:(place:Place,due:Double)?
+    private lazy var travelPermission = CLLocationManager()
     private var away:Bool { trip.away || outing != nil }
     func interactionMenu()->NSMenu{
         let menu=NSMenu()
@@ -69,7 +71,7 @@ final class Cat:NSView,WKNavigationDelegate,NSMenuDelegate{
             a.informativeText="短途旅行会跳过书包和足迹里已有的城市。空闲时小黑还会自动探索新地点。"
             a.runModal();return
         }
-        pop.close();trip.reset();outing=(place,tick+30);showTrip();runTrip()
+        pop.close();mail.cancelScout();trip.reset();outing=(place,tick+30);showTrip();runTrip()
     }
     lazy var studio=Workbench(cat:self)
     @objc func openStudio(){studio.show(music:false)}
@@ -103,22 +105,34 @@ final class Cat:NSView,WKNavigationDelegate,NSMenuDelegate{
         }
         guard validDesk else{return}
         let busy=jobs.contains{$0.status=="busy"}
-        if !busy{mail.scout(tick)}
-        if trip.step(tick,busy:busy,count:mail.unreadCount,stampReady:mail.nextStop != nil),mail.deliver(){trip.posted(tick,count:mail.unreadCount);postedAt=tick;travelUI()}
+        if busy{mail.cancelScout()}
+        switch trip.step(tick,busy:busy,count:mail.unreadCount,route:mail.nextStop){
+        case .findRoute:mail.scout()
+        case .departed(let band):mail.departed(band)
+        case .returned(let place):if let place=place{mail.arrived(place)}
+        case .none:break
+        }
+        if mail.deliver(){postedAt=tick;travelUI()}
         if away != wasAway{showTrip()}
+        if let due=trip.returnAt{
+            let left=max(0,Int(ceil(due-tick))),caption=String(format:"🐾 %d:%02d 后回家",left/60,left%60)
+            if paws.title != caption{paws.title=caption}
+        }
         syncEarWindow()
     }
     func syncEarWindow(){
         guard ready else{return}
-        let departure=(!validDesk || away || trip.start==nil) ? 0 : trip.start!+trip.leave
+        var departure=trip.departure ?? Double.infinity
+        if !validDesk || away{departure=0}
+        else if departure<=tick,mail.retryAt>ProcessInfo.processInfo.systemUptime{departure = .infinity}
         guard departure != sentEarDeparture else{return};sentEarDeparture=departure
         let remaining=departure.isFinite ? max(0,departure-tick) : -1
         surface.evaluateJavaScript("pet.earWindow("+String(remaining)+")")
     }
-    @objc func snooze(){sleeping=true;music.sleep();if ready{surface.evaluateJavaScript("pet.suspendEars(true)")}}
+    @objc func snooze(){sleeping=true;trip.pause(ProcessInfo.processInfo.systemUptime-start);mail.cancelScout();music.sleep();if ready{surface.evaluateJavaScript("pet.suspendEars(true)")}}
     @objc func shelfClockChanged(){mail.syncShelfClock()}
-    @objc func resumeDesk(){sleeping=false;mail.syncShelfClock();sentEarDeparture=nil;music.wake();if ready{surface.evaluateJavaScript("pet.suspendEars(false)")};lastPoll = -5;lastDate=nil;updateDesk()}
-    @objc func recall(){outing=nil;trip.reset();showTrip();runTrip();input("recall")}
+    @objc func resumeDesk(){tick=ProcessInfo.processInfo.systemUptime-start;trip.resume(tick);sleeping=false;mail.syncShelfClock();sentEarDeparture=nil;music.wake();if ready{surface.evaluateJavaScript("pet.suspendEars(false)")};lastPoll = -5;lastDate=nil;updateDesk()}
+    @objc func recall(){outing=nil;mail.cancelScout();trip.reset();showTrip();runTrip();input("recall")}
     @objc func openBag(){openMail(pack,history:false)}
     @objc func openChest(){openMail(chest,history:true)}
     func openMail(_ anchor:NSButton,history:Bool){
@@ -464,9 +478,21 @@ final class Cat:NSView,WKNavigationDelegate,NSMenuDelegate{
         }
         mergeJobs()
     }
+    @objc private func askForTravelLocation(){
+        NotificationCenter.default.removeObserver(self,name:NSApplication.didBecomeActiveNotification,object:NSApp)
+        travelPermission.requestWhenInUseAuthorization()
+    }
+    @objc private func enableTravelLocation(){
+        if NSApp.isActive{askForTravelLocation();return}
+        NotificationCenter.default.addObserver(self,selector:#selector(askForTravelLocation),name:NSApplication.didBecomeActiveNotification,object:NSApp)
+        NSApp.activate()
+    }
     func menuExtras(_ m:NSMenu){
         m.addItem(withTitle:"工作台",action:#selector(openStudio),keyEquivalent:"").target=self
         m.addItem(withTitle:away ? "召回":"出游",action:#selector(toggleTrip),keyEquivalent:"").target=self
+        if travelPermission.authorizationStatus == .notDetermined{
+            m.addItem(withTitle:"允许自动旅行使用城市定位…",action:#selector(enableTravelLocation),keyEquivalent:"").target=self
+        }
         m.setSubmenu(interactionMenu(),for:m.addItem(withTitle:"互动",action:nil,keyEquivalent:""))
         m.addItem(withTitle:"选歌",action:#selector(openMusic),keyEquivalent:"").target=self
         m.addItem(.separator())
@@ -548,7 +574,7 @@ final class Cat:NSView,WKNavigationDelegate,NSMenuDelegate{
         }
         guard !away else{return}
         guard surface.frame.contains(point) else{return}
-        trip.reset();showTrip();runTrip()
+        mail.cancelScout();trip.reset();showTrip();runTrip()
         streak=tick-tappedAt<1.25 ? streak%3+1:1;tappedAt=tick;input(streak==3 ? "play":streak==2 ? "sideeye":"smile")}
     override func rightMouseDown(with e:NSEvent){
         if let j=clickedBall(convert(e.locationInWindow,from:nil)){NSMenu.popUpContextMenu(labelMenu(j),with:e,for:self);return}
