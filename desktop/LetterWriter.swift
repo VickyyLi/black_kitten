@@ -144,7 +144,9 @@ struct LetterWriter{
         else{voice=Bool.random(using:&rng) ? "wry":"dear"}
         let stop=atlas.stop(at:place)
         var parent:UUID?,written:Piece?
-        if let hook=intent.hook,let id=intent.parent,!past.usedParents.contains(id){
+        if place.origin?.kind=="坐标",place.journey?.band==5{
+            written=body("antipode",stop:nil,place:place,past:past,voice:voice,using:&rng)
+        }else if let hook=intent.hook,let id=intent.parent,!past.usedParents.contains(id){
             // A verified sight gets its own story. Only continue a thread here
             // if we have a scene in which the old object really belongs.
             let detail=stop?.detail
