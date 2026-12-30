@@ -3,10 +3,8 @@ import SQLite3
 
 // One consistent read transaction. Nothing from the player, login store or listening history.
 struct NetEaseFavorites {
-    let playlist:Int, updated:Date, songs:[EarTrack]
-    private struct Member:Decodable { let id:String }
-    private struct Added:Decodable { let id:Int, at:Int64 }
-    private struct Artist:Decodable { let name:String }
+    let playlist:Int, updated:Date
+    let ids:Set<Int>, recordings:Set<String>, recent:[Int]
 
     static func read()->NetEaseFavorites? {
         let file=FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(
@@ -25,8 +23,8 @@ struct NetEaseFavorites {
          FROM requestCache WHERE id LIKE '%/playlist/detail%' AND json_valid(jsonStr)
         )
         SELECT CAST(p.id AS INTEGER),json_extract(p.jsonStr,'$.trackIds'),
-               json_extract(b,'$.playlist.trackIds'),json_extract(b,'$.playlist.trackCount'),
-               json_extract(p.jsonStr,'$.updateTime')
+               json_extract(b,'$.playlist.trackIds'),
+               json_extract(p.jsonStr,'$.updateTime'),json_extract(b,'$.playlist.trackUpdateTime')
         FROM c JOIN playlistTrackIds p ON p.id=CAST(json_extract(b,'$.playlist.id') AS TEXT)
         WHERE json_valid(k) AND json_valid(b) AND json_valid(p.jsonStr)
           AND json_extract(b,'$.playlist.specialType')=5
@@ -36,41 +34,56 @@ struct NetEaseFavorites {
         var st:OpaquePointer?
         guard sqlite3_prepare_v2(db,sql,-1,&st,nil)==SQLITE_OK else{return nil}
         defer{sqlite3_finalize(st)}
-        let decoder=JSONDecoder()
-        func data(_ stmt:OpaquePointer?,_ col:Int32)->Data?{
+        func rows(_ stmt:OpaquePointer?,_ col:Int32)->[[String:Any]]?{
             guard let p=sqlite3_column_text(stmt,col) else{return nil}
-            return Data(bytes:p,count:Int(sqlite3_column_bytes(stmt,col)))
+            let bytes=Data(bytes:p,count:Int(sqlite3_column_bytes(stmt,col)))
+            guard let list=(try? JSONSerialization.jsonObject(with:bytes)) as? [Any] else{return nil}
+            return list.compactMap{$0 as? [String:Any]}
         }
-        var source:Int?, ordered:[Int]?, stamp:TimeInterval=0, rc=sqlite3_step(st)
+        func number(_ value:Any?)->Int?{(value as? Int) ?? (value as? String).flatMap(Int.init)}
+        func seconds(_ value:Double)->TimeInterval{value>10_000_000_000 ? value/1000:value}
+        var source:Int?,members=[Int](),ids=Set<Int>(),addedAt=[Int:Int]()
+        var stamp:TimeInterval=0,newestDetail:TimeInterval=0
+        var rc=sqlite3_step(st)
         while rc==SQLITE_ROW {
             let id=Int(sqlite3_column_int64(st,0))
-            guard id>0,source==nil || source==id else{return nil};source=id
-            if ordered==nil,let m=data(st,1),let a=data(st,2),
-               let members=try? decoder.decode([Member].self,from:m),
-               let added=try? decoder.decode([Added].self,from:a),
-               added.count==Int(sqlite3_column_int64(st,3)),members.count==added.count,
-               members.map(\.id)==added.map({String($0.id)}), added.allSatisfy({$0.id>0 && $0.at>0}) {
-                var seen=Set<Int>()
-                ordered=added.enumerated().sorted{l,r in
-                    l.element.at==r.element.at ? l.offset<r.offset : l.element.at>r.element.at
-                }.compactMap{seen.insert($0.element.id).inserted ? $0.element.id:nil}
-                stamp=sqlite3_column_double(st,4)
+            guard id>0,source==nil || source==id else{return nil}
+            let detailStamp=seconds(sqlite3_column_double(st,4))
+            if source==nil{
+                guard let index=rows(st,1) else{return nil}
+                for row in index{
+                    if let song=number(row["id"]),song>0,ids.insert(song).inserted{members.append(song)}
+                }
+                source=id;stamp=seconds(sqlite3_column_double(st,3))
+                newestDetail=detailStamp
+            }
+            // Pages are newest first. Older pages may fill a missing date for a current heart.
+            for row in rows(st,2) ?? []{
+                guard let song=number(row["id"]),song>0 else{continue}
+                if detailStamp==newestDetail,detailStamp>stamp,ids.insert(song).inserted{members.append(song)}
+                if ids.contains(song),addedAt[song]==nil,let date=number(row["at"]),date>0{
+                    addedAt[song]=date
+                }
             }
             rc=sqlite3_step(st)
         }
-        guard rc==SQLITE_DONE,let id=source,let ids=ordered else{return nil}
+        guard rc==SQLITE_DONE,let id=source else{return nil}
+        let recent=members.compactMap{song in addedAt[song].map{(id:song,date:$0)}}.sorted{$0.date>$1.date}.map(\.id)
+        var recordings=Set<String>()
         var track:OpaquePointer?
-        guard sqlite3_prepare_v2(db,"SELECT json_extract(jsonStr,'$.name'),json_extract(jsonStr,'$.artists') FROM dbTrack WHERE id=CAST(? AS TEXT)",-1,&track,nil)==SQLITE_OK else{return nil}
         defer{sqlite3_finalize(track)}
-        var songs=[EarTrack]()
-        for i in ids {
-            sqlite3_reset(track);sqlite3_bind_int64(track,1,Int64(i))
-            guard sqlite3_step(track)==SQLITE_ROW,let p=sqlite3_column_text(track,0),let a=data(track,1),
-                  let artists=try? decoder.decode([Artist].self,from:a) else{return nil}
-            let name=String(cString:p),artist=artists.map(\.name).filter{!$0.isEmpty}.joined(separator:" / ")
-            guard !name.isEmpty,!artist.isEmpty else{return nil}
-            songs.append(EarTrack(id:i,name:name,artist:artist,mood:"",styles:[]))
+        let metadata="SELECT json_extract(jsonStr,'$.name'),json_extract(jsonStr,'$.artists') FROM dbTrack WHERE id=CAST(? AS TEXT) AND json_valid(jsonStr)"
+        if sqlite3_prepare_v2(db,metadata,-1,&track,nil)==SQLITE_OK{
+            for song in members{
+                sqlite3_reset(track);sqlite3_bind_int64(track,1,Int64(song))
+                let step=sqlite3_step(track)
+                if step==SQLITE_DONE{continue}
+                guard step==SQLITE_ROW else{break}
+                guard let p=sqlite3_column_text(track,0),let artists=rows(track,1) else{continue}
+                let name=String(cString:p),artist=artists.compactMap{$0["name"] as? String}.filter{!$0.isEmpty}.joined(separator:" / ")
+                if !name.isEmpty,!artist.isEmpty{recordings.insert(EarTrack.recording(name:name,artist:artist))}
+            }
         }
-        return NetEaseFavorites(playlist:id,updated:Date(timeIntervalSince1970:stamp>10_000_000_000 ? stamp/1000:stamp),songs:songs)
+        return NetEaseFavorites(playlist:id,updated:Date(timeIntervalSince1970:stamp),ids:ids,recordings:recordings,recent:recent)
     }
 }

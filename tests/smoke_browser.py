@@ -11,6 +11,24 @@ from playwright.sync_api import sync_playwright, expect
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def check_manual_songcard(browser, base):
+    pet = browser.new_page()
+    pet.route("**/pet.html", lambda r: r.fulfill(path=ROOT / "desktop/pet.html"))
+    pet.route("**/pocket.js", lambda r: r.fulfill(path=ROOT / "desktop/pocket.js"))
+    pet.add_init_script("""window.requestAnimationFrame=()=>0;
+        window.songEvents=[];
+        window.webkit={messageHandlers:{headphoneSong:{postMessage:m=>songEvents.push(m)}}};""")
+    pet.goto(base.rstrip("/") + "/pet.html")
+    events = pet.evaluate("""() => {
+        pet.trick('back');
+        for(let i=1;i<=450;i++)frame(i*1000/60);
+        return songEvents;
+    }""")
+    assert [event["scene"] for event in events] == ["idle", "off"]
+    assert events[0]["round"] and events[0]["round"] != "off"
+    pet.close()
+
+
 def check(base, env):
     def send(source, event):
         subprocess.run([sys.executable, "desktop/desk_event.py", "--source", source], env=env,
@@ -19,6 +37,7 @@ def check(base, env):
 
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
+        check_manual_songcard(browser, base)
         page = browser.new_page(device_scale_factor=2)
         page.set_default_timeout(10000)
         errors = []

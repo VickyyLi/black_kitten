@@ -21,9 +21,8 @@ struct TripClock {
         case .home:break
         }
     }
-    mutating func step(_ now:Double,busy:Bool,count:Int,route:Place?)->Event{
+    mutating func step(_ now:Double,count:Int,route:Place?)->Event{
         guard sleptAt==nil else{return .none}
-        if busy{reset();return .none}
         if count<3{usedFullBagWalk=false}
         switch phase{
         case .home:
