@@ -39,7 +39,7 @@ function pickAntic(){
 }
 const tailRest=[2.95,3.06,3.23,4.24,5.64,6.13,6.37,6.46];
 const tailSit =[2.86,3.08,3.40,3.78,4.18,4.54,4.92,5.25];
-function reset(){Object.assign(s,{t:0,auto:true,didStart:false,didEnd:false,active:[],serial:0,done:0,woke:null,awakeUntil:0,earSerial:0,earSession:null,earClock:null,earLeaveAt:Infinity,earAway:false,earSuspended:false,playTime:0,bag:[],trick:null,antic:null,anticTime:0,shift:0,workTime:0,workSpan:0,poseTime:0,wasBusy:false,endLaptop:false,rest:null,end:null,pending:0,poked:-10,gesture:"",gestureAt:-20,hold:false,hover:0,drag:0,pointer:0,blinkAt:3.1,blinks:0,rig:{...neutral},tailPose:{angles:tailRest.slice(),speed:tailRest.map(()=>0),wave:tailRest.map(()=>0)},penTime:0,penBreak:0,nextBreak:0,releaseHold:null,delivered:false,breakScene:null,startle:null,lastBreakClip:null,breakWait:30+Math.random()*45,caughtAt:-10});}
+function reset(){Object.assign(s,{t:0,auto:true,didStart:false,didEnd:false,active:[],serial:0,done:0,woke:null,awakeUntil:0,earSerial:0,earSession:null,earClock:null,earLeaveAt:Infinity,earAway:false,earSuspended:false,playTime:0,bag:[],trick:null,antic:null,anticTime:0,shift:0,workTime:0,workSpan:0,poseTime:0,wasBusy:false,endLaptop:false,rest:null,end:null,pending:0,poked:-10,gesture:"",gestureAt:-20,hover:0,drag:0,pointer:0,blinkAt:3.1,blinks:0,rig:{...neutral},tailPose:{angles:tailRest.slice(),speed:tailRest.map(()=>0),wave:tailRest.map(()=>0)},penTime:0,penBreak:0,nextBreak:0,releaseHold:null,delivered:false,breakScene:null,startle:null,lastBreakClip:null,breakWait:30+Math.random()*45,caughtAt:-10});}
 function endBreak(caught){
  const clip=s.breakScene?.clip;
  if(clip==='back')s.earSession=null;
@@ -120,7 +120,7 @@ function advanceTail(dt){
 }
 function startTask(){s.trick=null;s.active.push(++s.serial);if(s.woke===null||s.rest!==null){s.woke=s.t;s.blinkAt=s.t+2.45;s.rest=null}}
 function finishTask(){if(!s.active.length)return; s.trick=null;s.startle=null;s.active.shift();if(!s.active.length)keepAwake();s.done++;if(s.end===null)s.end=s.t;else s.pending++}
-function react(name){s.gesture=name;s.gestureAt=s.t;s.hold=false;poke()}
+function react(name){s.gesture=name;s.gestureAt=s.t;poke()}
 function keepAwake(){s.awakeUntil=Date.now()+600000}
 function poke(){keepAwake();s.poked=s.t;if(s.woke===null||s.rest!==null){s.woke=s.t;s.blinkAt=s.t+2.45;s.rest=null}}
 function capOffset(){const phase=s.playTime%12,u=phase%6;return (phase<6?1:-1)*(smooth(.68,2.8,u)-.5)}

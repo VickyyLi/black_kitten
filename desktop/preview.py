@@ -15,8 +15,6 @@ PUBLIC = Path(__file__).resolve().parents[1]
 ASSETS = {"index.html", "style.css", "room.svg", "story.js", "rig.js", "pose-player.js",
           "motion.js", "library.js", "desktop/Music/rain.mp3", "desktop/Music/soda.mp3",
           "desktop/Hei/taskball.png", "desktop/Music/tracks.json", "desktop/Music/window.mp3"}
-ASSETS.update("stickers/" + p.name for p in (PUBLIC / "stickers").iterdir()
-              if p.suffix in (".png", ".js", ".gif") and not p.is_symlink())
 
 
 cloud_lock = threading.Lock()
@@ -68,7 +66,7 @@ class Preview(http.server.BaseHTTPRequestHandler):
             data = (PUBLIC / asset).read_bytes()
             mime = {".js": "text/javascript", ".html": "text/html", ".css": "text/css",
                     ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png",
-                    ".gif": "image/gif", ".mp3": "audio/mpeg"}[Path(asset).suffix]
+                    ".mp3": "audio/mpeg"}[Path(asset).suffix]
         else:
             return self.send_error(404)
         # Safari probes audio resources with a two-byte range before playback.

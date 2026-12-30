@@ -1,6 +1,6 @@
 <!doctype html><html><head><meta charset="utf-8"><style>*{box-sizing:border-box}html,body,#actor,canvas{margin:0;padding:0;width:100%;height:100%;background:transparent;overflow:hidden;display:block}</style></head><body><div id="actor"><canvas></canvas></div><script src="rig.js"></script><script src="motion.js"></script><script src="pose-player.js"></script><script src="pocket.js"></script><script>
 'use strict';
-const canvas=document.querySelector('canvas'),actor=document.getElementById('actor');let previousTime=0,frames=0;
+const canvas=document.querySelector('canvas'),actor=document.getElementById('actor');let previousTime=0;
 const pocket=createPocketArt(actor);
 const songPage=performance.timeOrigin.toString(36);let songScene='off';
 reset();s.auto=false;s.earLeaveAt=0;poke();
@@ -36,7 +36,7 @@ function frame(now){
  const key=ear?songPage+':'+ear.id:'off';
  if(key!==songScene){songScene=key;window.webkit?.messageHandlers?.headphoneSong?.postMessage({scene:ear?.scene||'off',round:key})}
  pocket.frame(now/1000,canvas,listening,!!s.hover,!!s.drag||actor.dataset.away==='true'||s.end!==null);
- frames++;requestAnimationFrame(frame)
+ requestAnimationFrame(frame)
 }
 requestAnimationFrame(frame);
 </script></body></html>
