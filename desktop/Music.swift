@@ -252,20 +252,22 @@ final class HeadphoneMusic:NSObject,WKScriptMessageHandler{
         refresh()
     }
     private func save(){if let data=try? JSONEncoder().encode(diary){store.set(data,forKey:key)}}
+    private func permits(_ track:EarTrack)->Bool{platform != .netease || radio.pool.taste?.permits(track)==true}
     @objc private func refresh(){
         guard !sleeping else{return}
         let now=Date()
         if platform == .netease {
             radio.refresh(at:now){[weak self] in self?.refresh()}
         }
-        let pool = platform == .netease ? radio.pool :
-            EarPool(sources:radio.sources,offline:radio.offline,shelf:EarShelf())
         let before=diary.card;var rng=SystemRandomNumberGenerator()
-        let track=diary.present(round:round,scene:scene,at:now,pool:pool,using:&rng)
+        let track = platform == .netease
+            ? diary.present(round:round,scene:scene,at:now,pool:radio.pool,using:&rng)
+            : diary.presentBundled(round:round,scene:scene,at:now,tracks:radio.offline,sources:radio.sources,using:&rng)
         if before?.track.id != diary.card?.track.id || before?.firstShown != diary.card?.firstShown{save()}
         if let track=track{button.display(track,liked:diary.likedID(track) != nil,pinned:diary.card?.pinned(now)==true,platform:platform)}else{button.isHidden=true}
         let cal=Calendar.autoupdatingCurrent
         var dates=[cal.date(byAdding:.day,value:1,to:cal.startOfDay(for:now))!]
+        if platform == .netease,radio.retryAt>now{dates.append(radio.retryAt)}
         if let c=diary.card{
             if let pin=c.pinUntil,pin>now{dates.append(pin)}
             else if round != nil,c.openedIn==nil,c.isFresh(now){dates.append(c.firstShown.addingTimeInterval(3600))}
@@ -276,7 +278,7 @@ final class HeadphoneMusic:NSObject,WKScriptMessageHandler{
     }
     func hideScene(){setScene("off",round:nil)}
     func sleep(){player?.pause();changed?();sleeping=true;round=nil;scene="off";timer?.invalidate();button.isHidden=true}
-    func wake(){sleeping=false;refresh()}
+    func wake(){sleeping=false;if platform == .netease{radio.recheckSource()};refresh()}
     private func setScene(_ mode:String,round id:String?){
         guard !sleeping,mode != scene || id != round else{return}
         scene=mode;round=id;refresh()
@@ -289,14 +291,14 @@ final class HeadphoneMusic:NSObject,WKScriptMessageHandler{
     }
     @objc private func openTag(_ b:SongAction){openSong(b.pressedID ?? b.tag)}
     private func openSong(_ id:Int){
-        guard let c=diary.card,c.track.id==id else{return}
+        guard let c=diary.card,c.track.id==id,permits(c.track) else{return}
         let ok=NSWorkspace.shared.open(platform.link(for:c.track))
         diary.touch(id:id,at:Date(),opened:ok,in:round);save();refresh()
         if !ok{button.song.toolTip="未能打开"+platform.rawValue+"，请重试"}
     }
     @objc private func toggleHeart(_ b:SongAction){
         let id=b.pressedID ?? b.tag
-        guard diary.card?.track.id==id else{return}
+        guard let c=diary.card,c.track.id==id,permits(c.track) else{return}
         diary.heart(id:id,at:Date());save();refresh()
     }
     @objc private func menuSong(_ item:NSMenuItem){openSong(item.tag)}
@@ -307,6 +309,7 @@ final class HeadphoneMusic:NSObject,WKScriptMessageHandler{
     }
     @objc private func choosePlatform(_ item:NSMenuItem){
         guard let choice=MusicPlatform(rawValue:item.title) else{return}
+        if choice != platform{radio.recheckSource()}
         platform=choice;store.set(choice.rawValue,forKey:"dutycat.music.platform")
         refresh()
     }
@@ -342,7 +345,7 @@ final class HeadphoneMusic:NSObject,WKScriptMessageHandler{
             }
         }
         let now=Date()
-        if let c=diary.card,!button.isHidden || c.pinned(now) || (c.openedIn==nil && c.isFresh(now)){
+        if let c=diary.card,permits(c.track),!button.isHidden || c.pinned(now) || (c.openedIn==nil && c.isFresh(now)){
             let item=sub.addItem(withTitle:(platform == .netease ? "去听「":"搜索「")+c.track.name+"」",action:#selector(menuSong(_:)),keyEquivalent:"")
             item.target=self;item.tag=c.track.id;item.toolTip=c.track.artist+" · "+platform.rawValue
         }
