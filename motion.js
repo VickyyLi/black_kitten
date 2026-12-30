@@ -1,23 +1,16 @@
-const neutral={up:0,lids:0,ear:0,brace:0,work:0,tail:0,roll:0,reach:0,gaze:0,gazeY:0,dip:0,push:0,stamp:0,seal:0,ink:0,paper:0,poke:0,smile:0,lean:0,squint:0,hop:0,wave:0,laptop:0,lid:0,grip:0,keyL:0,keyR:0,typing:0};
+const neutral={up:0,lids:0,ear:0,brace:0,work:0,tail:0,roll:0,reach:0,gaze:0,gazeY:0,dip:0,push:0,stamp:0,seal:0,ink:0,paper:0,poke:0,smile:0,lean:0,squint:0,hop:0,wave:0,laptop:0,lid:0,grip:0,keyL:0,keyR:0,typing:0,cap:0,capPaw:0,faceAngle:0,faceX:0,phones:0,map:0,hug:0,turn:0,fore:0,kick:0,alarm:0};
 const s={};
-const gifEntry=.38;
+const entryTime=.38;
+const cycles={back:3.2,look:4.6,roll:5.32,flop:4.96,nap:6.55,atlas:3.2};
+const tricks={smile:2.2,stretch:3.32,peek:4.18,leaf:4.82};
 const startleSpan=.80;
-const antics=['leaf','back','flop','peek','cap','roll','look'];
-const anticNames={leaf:'压低身子扑叶子',back:'戴耳机回头',flop:'翻身窝好',peek:'捂脸偷看',cap:'拨瓶盖',roll:'抱尾打滚',look:'歪头张望',nap:'趴着打盹'};
-function originalSticker(s){
- if(s.end!==null)return null;
- if(s.active.length)return s.startle?'startle':s.breakScene?.clip??null;
- if(s.drag)return null;
- if(s.rest!==null||s.woke===null)return 'nap';
- if(s.gesture && s.t-s.gestureAt<1.75)return s.gesture==='play'?'roll':null;
- if(s.t-s.woke<2.2)return 'look';
- return stickerClips[s.antic]?s.antic:null;
-}
+const antics=['leaf','back','flop','peek','cap','roll','look','stretch'];
+const anticNames={stretch:'伸个懒腰',leaf:'压低身子扑叶子',back:'戴耳机回头',flop:'翻身窝好',peek:'捂脸偷看',cap:'拨瓶盖',roll:'抱尾打滚',look:'歪头张望',nap:'趴着打盹'};
 function anticLength(key){
- if(key==='home')return .78;
- const clip=stickerClips[key];if(!clip)return 6.2;
- const loop=clip.ends[clip.ends.length-1]/1000;
- return gifEntry+loop*Math.max(1,Math.round(4.5/loop));
+ if(key==='home')return 5.8;
+ if(tricks[key])return tricks[key];
+ const loop=cycles[key];if(!loop)return 6.2;
+ return loop*Math.max(1,Math.round(4.5/loop));
 }
 // The desktop clock is monotonic even when WebKit drops frames. The storyboard
 // uses its simulation clock instead, so slow motion and stepping still work.
@@ -25,12 +18,11 @@ function earNow(){return s.earClock ?? s.t}
 function beginHeadphones(scene){
  const duration=180+Math.floor(Math.random()*121),now=earNow();
  if(s.earSuspended||s.earAway)return false;
- if(scene==='idle'&&Math.min((s.awakeUntil-Date.now())/1000,s.earLeaveAt-now)<duration+gifEntry)return false;
+ if(scene==='idle'&&Math.min((s.awakeUntil-Date.now())/1000,s.earLeaveAt-now)<duration+entryTime)return false;
  s.earSession={id:++s.earSerial,scene,duration,chosen:now,started:s.earClock==null?now:null};return true;
 }
 function headphonesFinished(){
  const e=s.earSession;if(!e)return true;
- // A missing sheet must not keep an invisible break alive.
  return e.started==null ? earNow()-e.chosen>=5 : earNow()-e.started>=e.duration;
 }
 function headphonesVisible(){const e=s.earSession;if(e&&e.started==null)e.started=earNow()}
@@ -39,7 +31,7 @@ function stopHeadphones(){
  if(s.antic==='back'){s.antic='home';s.anticTime=0}
  s.earSession=null;
 }
-Object.assign(neutral,{crouch:0,slide:0,back:0,haunch:0,loaf:0,cover:0,peek:0,leaf:0,leafX:0,leafY:0,penHold:0,penPaw:0,penLift:0});
+Object.assign(neutral,{crouch:0,slide:0,nod:0,tailSide:0,beatHop:0,faceY:0,stretch:0,yawn:0,loaf:0,cover:0,peek:0,leaf:0,leafX:0,leafY:0,penHold:0,penPaw:0,penLift:0});
 function pickAntic(){
  if(!s.bag.length){s.bag=antics.slice();for(let i=s.bag.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[s.bag[i],s.bag[j]]=[s.bag[j],s.bag[i]]}if(s.bag[0]===s.antic)s.bag.reverse()}
  s.antic=s.bag.shift();s.anticTime=0;
@@ -47,12 +39,12 @@ function pickAntic(){
 }
 const tailRest=[2.95,3.06,3.23,4.24,5.64,6.13,6.37,6.46];
 const tailSit =[2.86,3.08,3.40,3.78,4.18,4.54,4.92,5.25];
-function reset(){Object.assign(s,{t:0,auto:true,didStart:false,didEnd:false,active:[],serial:0,done:0,woke:null,awakeUntil:0,earSerial:0,earSession:null,earClock:null,earLeaveAt:Infinity,earAway:false,earSuspended:false,playTime:0,bag:[],antic:null,anticTime:0,shift:0,workTime:0,workSpan:0,poseTime:0,wasBusy:false,endLaptop:false,rest:null,end:null,pending:0,poked:-10,gesture:"",gestureAt:-20,hold:false,hover:0,drag:0,pointer:0,blinkAt:3.1,blinks:0,rig:{...neutral,capPaw:0},tailPose:{angles:tailRest.slice(),speed:tailRest.map(()=>0),wave:tailRest.map(()=>0)},penTime:0,penBreak:0,nextBreak:0,releaseHold:null,delivered:false,breakScene:null,startle:null,lastBreakClip:null,breakWait:30+Math.random()*45,caughtAt:-10});}
-function endBreak(caught,ready=false){
+function reset(){Object.assign(s,{t:0,auto:true,didStart:false,didEnd:false,active:[],serial:0,done:0,woke:null,awakeUntil:0,earSerial:0,earSession:null,earClock:null,earLeaveAt:Infinity,earAway:false,earSuspended:false,playTime:0,bag:[],trick:null,antic:null,anticTime:0,shift:0,workTime:0,workSpan:0,poseTime:0,wasBusy:false,endLaptop:false,rest:null,end:null,pending:0,poked:-10,gesture:"",gestureAt:-20,hold:false,hover:0,drag:0,pointer:0,blinkAt:3.1,blinks:0,rig:{...neutral},tailPose:{angles:tailRest.slice(),speed:tailRest.map(()=>0),wave:tailRest.map(()=>0)},penTime:0,penBreak:0,nextBreak:0,releaseHold:null,delivered:false,breakScene:null,startle:null,lastBreakClip:null,breakWait:30+Math.random()*45,caughtAt:-10});}
+function endBreak(caught){
  const clip=s.breakScene?.clip;
  if(clip==='back')s.earSession=null;
  s.breakScene=null;s.breakWait=(caught?90:50)+Math.random()*70;
- if(caught){s.gesture='';if(ready&&clip)s.startle={at:s.t,clip,ids:[...s.active]};else s.caughtAt=s.t}
+ if(caught){s.gesture='';if(clip)s.startle={at:s.t,clip,ids:[...s.active]};else s.caughtAt=s.t}
 }
 function onBreak(dt){
  const busy=s.active.length>0&&s.end===null;
@@ -77,17 +69,26 @@ function onBreak(dt){
   if(!beginHeadphones('break')){s.breakWait=50;return false}
   s.breakScene={clip,at:s.t};s.lastBreakClip=clip;return true;
  }
- const ends=stickerClips[clip].ends,loop=ends[ends.length-1]/1000;
- // Stop on a complete GIF loop, between one and two minutes if nobody catches him.
- const minLoops=Math.ceil((60-gifEntry)/loop),maxLoops=Math.floor((120-gifEntry)/loop);
+ const loop=cycles[clip];
+ // Stop on a complete motion cycle, between one and two minutes if nobody catches him.
+ const minLoops=Math.ceil(60/loop),maxLoops=Math.floor(120/loop);
  const loops=minLoops+Math.floor(Math.random()*(maxLoops-minLoops+1));
- s.breakScene={clip,at:s.t,until:s.t+gifEntry+loop*loops};
+ s.breakScene={clip,at:s.t,until:s.t+loop*loops};
  s.lastBreakClip=clip;return true;
 }
-function tapCat(gesture,ready=false){
+function playTrick(key){
+ stopHeadphones();if(s.breakScene)endBreak(false);
+ s.startle=null;s.antic=null;s.gesture='';poke();
+ // When already curled up, start with the cheek on the paw.
+ const down=(key==='nap'||key==='roll'||key==='flop') && (s.rig.up<.1||s.rig.loaf>.9);
+ s.trick={key,at:s.t-(down ? .83 : 0)};
+}
+function tapCat(gesture){
+ s.trick=null;
  if(s.startle)return;
- if(s.breakScene&&s.active.length&&s.end===null){endBreak(true,ready);return}
+ if(s.breakScene&&s.active.length&&s.end===null){endBreak(true);return}
  if(s.earSession)stopHeadphones();
+ if((gesture==='play'||gesture==='smile')&&!s.active.length&&s.end===null){playTrick(gesture==='play'?'roll':'smile');return}
  if(gesture)react(gesture);else poke();
 }
 function startPiece(){
@@ -102,7 +103,7 @@ function advanceTail(dt){
  // A slow sweep, a hold, then an easier return; the rhythm drifts independently of the paws.
  const beat=(s.t+.82*sin(s.t*.46))%7.8;
  const sweep=smooth(.4,1.65,beat)-1.7*smooth(2.45,4.75,beat)+.7*smooth(5.65,7.4,beat);
- let drive=v.up*((.85-.66*v.work)*sweep+.28*v.haunch+.60*v.crouch-.40*v.loaf);
+ let drive=v.up*((.48-.31*v.work)*sweep+.60*v.crouch-.40*v.loaf);
  const flight=clamp(.68*v.hop+.006*v.slide);
  const tip=v.up*(.68*v.tail+.86*v.capPaw+.52*v.stamp-.40*v.peek);
  for(let i=0;i<angles.length;i++){
@@ -117,8 +118,8 @@ function advanceTail(dt){
   angles[i]+=speed[i]*dt;
  }
 }
-function startTask(){s.active.push(++s.serial);if(s.woke===null||s.rest!==null){s.woke=s.t;s.blinkAt=s.t+2.45;s.rest=null}}
-function finishTask(){if(!s.active.length)return; s.startle=null;s.active.shift();if(!s.active.length)keepAwake();s.done++;if(s.end===null)s.end=s.t;else s.pending++}
+function startTask(){s.trick=null;s.active.push(++s.serial);if(s.woke===null||s.rest!==null){s.woke=s.t;s.blinkAt=s.t+2.45;s.rest=null}}
+function finishTask(){if(!s.active.length)return; s.trick=null;s.startle=null;s.active.shift();if(!s.active.length)keepAwake();s.done++;if(s.end===null)s.end=s.t;else s.pending++}
 function react(name){s.gesture=name;s.gestureAt=s.t;s.hold=false;poke()}
 function keepAwake(){s.awakeUntil=Date.now()+600000}
 function poke(){keepAwake();s.poked=s.t;if(s.woke===null||s.rest!==null){s.woke=s.t;s.blinkAt=s.t+2.45;s.rest=null}}
@@ -135,13 +136,31 @@ function tick(dt){
  const e=s.end===null?-1:s.t-s.end;const work=Number(s.active.length>0||e>=0);
  if(s.earSession?.scene==='idle'&&(work||s.drag||s.rest!==null))stopHeadphones();
  // The job feed and completion queue stay live; only the visible work animation waits.
- if(onBreak(dt))return;
+ if(s.trick){
+  const {key,at}=s.trick;
+  const length=key==='back'?cycles.back*2:tricks[key]||cycles[key];
+  if(s.t-at<length){
+   const a={...neutral,up:1,lids:1,brace:1};
+   perform(a,key,s.t-at);followPose(a,dt);return;
+  }
+  s.trick=null;s.antic='home';s.anticTime=0;
+ }
+ if(onBreak(dt)){
+  const pose={...neutral,up:1,lids:1,brace:1};
+  const scene=s.startle||s.breakScene;
+  perform(pose,s.startle?'startle':scene.clip,s.t-scene.at);
+  followPose(pose,dt);return;
+ }
  {
-  const a={...neutral,capPaw:0};a.ear=smooth(0,.39,age)*(1-smooth(.45,1.6,age))*settle;
-  a.lids=smooth(.22,1.1,age)*settle;a.up=smooth(.9,2.12,age)*settle;
+  const a={...neutral};a.ear=smooth(0,.39,age)*(1-smooth(.45,1.6,age))*settle;
+  a.lids=smooth(.27,.61,age)*settle;a.up=smooth(.68,2.04,age)*settle;
+  // Wake in stages, with the front paws planted until the chest comes up.
+  a.stretch=.68*smooth(.52,.96,age)*(1-smooth(1.04,1.67,age));
+  a.squint=.86*smooth(.64,.93,age)*(1-smooth(1.09,1.52,age));
+  a.yawn=.78*smooth(.68,.95,age)*(1-smooth(1.08,1.43,age));
   a.brace=smooth(.7,1.12,age)*settle;a.work=smooth(2.0,2.6,age)*work;
   a.poke=Math.exp(-4*Math.max(0,s.t-s.poked))*sin(9*(s.t-s.poked));
-  a.gaze=(.68+.26*sin(s.t*2))*smooth(.44,1.3,age)*settle;
+  a.gaze=(work ? .68+.26*sin(s.t*2) : .21*sin(s.t*.83))*smooth(.44,1.3,age)*settle;
   a.gazeY=.75*a.gaze;
   {a.paper=a.work;a.reach=a.work*(.76+.16*sin(s.t*2));a.gaze+=a.work*.6*sin(s.t*2.2);a.dip=a.work*.17}
   const busy=s.active.length>0;
@@ -188,19 +207,13 @@ function tick(dt){
    const expired=s.antic==='back'&&s.earSession ? headphonesFinished():s.anticTime>=anticLength(s.antic);
    if(!s.antic||expired){
     if(s.antic==='back')s.earSession=null;
-    if(stickerClips[s.antic]){s.antic='home';s.anticTime=0}else pickAntic();
+    if(s.antic!=='home'){s.antic='home';s.anticTime=0}else pickAntic();
    }
    const u=s.anticTime+=dt;
-   const hold=(p,q,r,z)=>smooth(p,q,u)*(1-smooth(r,z,u));
-   if(s.antic==='cap'){s.playTime+=dt;const beat=s.playTime%6;
+   if(cycles[s.antic]||tricks[s.antic])perform(a,s.antic,u);
+   else if(s.antic==='cap'){a.cap=1;s.playTime+=dt;const beat=s.playTime%6;
    a.capPaw=smooth(.1,.65,beat)*(1-smooth(.8,1.25,beat));
    a.gaze=-.65+.7*capOffset();a.gazeY=.95;a.dip=.24*a.capPaw;a.tail=.12*smooth(1,2,beat)*(1-smooth(3,4,beat));
-   }else if(s.antic==='leaf'){
-    a.leaf=hold(0,.25,3.9,4.4);a.leafX=204+12*sin(u*3);a.leafY=89+109*smooth(.1,1.72,u);
-    a.gaze=1.4;a.gazeY=smooth(.2,1.6,u);a.crouch=hold(.35,1.45,1.8,2.04)+.64*hold(2.25,2.45,3.5,4.2);
-    a.slide=47*hold(1.79,2.29,3.75,4.65);a.hop=1.48*hold(1.76,2.03,2.08,2.37);a.reach=hold(1.9,2.24,3.35,3.8);
-   }else if(s.antic==='peek'){
-    a.cover=hold(.28,.89,3.4,4.15);a.peek=hold(1.4,1.65,2.6,2.95);a.squint=.65*a.cover*(1-a.peek);a.gaze=-1.1*a.peek;
    }
   }
   if(work){s.antic=null;s.anticTime=0}
@@ -210,16 +223,25 @@ function tick(dt){
   const hover=s.hover*(1-a.work*.8), dragging=s.drag;
   a.lids=Math.max(a.lids,hover*.84*settle*Number(s.woke!==null),dragging*.92);
   a.ear+=hover*.55+dragging*.45;a.gaze+=hover*s.pointer;
-  a.lean=.10*hover*s.pointer-.26*dragging;
+  a.faceX+=6*hover*s.pointer*(1-a.loaf);a.lean-=.21*dragging;
   if(s.gesture==="smile"){a.smile=envelope;a.squint=Math.max(a.squint,.91*envelope);a.wave=.36*envelope}
   if(s.gesture==="sideeye"){a.squint=Math.max(a.squint,.50*envelope);a.gaze-=envelope;a.ear+=envelope*.8}
-  if(s.gesture==="play"){a.hop=envelope*(.55+.45*Math.cos(g*8));a.lean+=.46*envelope*Math.sin(g*6);a.wave=.9*envelope}
   if(s.gesture==="land"){a.dip+=.74*envelope*(.65+.35*Math.cos(g*9));a.ear+=.55*envelope}
   if(busy&&e<0){const u=s.t-s.caughtAt,glance=smooth(0,.12,u)*(1-smooth(.3,.83,u));
    a.ear+=1.1*glance;a.gaze+=(s.pointer-a.gaze)*glance;a.gazeY*=1-glance}
   // Always start from the current pose, including during input interruptions.
-  for(const key of Object.keys(a)){const rate=key==='keyL'||key==='keyR'?40:key==='poke'?18:key==='push'?13:key==='ink'?22:9;s.rig[key]+=(a[key]-s.rig[key])*(-Math.expm1(-rate*dt))}
-  advanceTail(dt);
+  followPose(a,dt);
  }
 }
-function advance(d){while(d>1e-8){let step=Math.min(d,1/60);tick(step);d-=step}}
+function advance(d){while(d>1e-8){let step=Math.min(d,1/120);tick(step);d-=step}}
+
+// Desktop and local web view consume the same task transitions.
+function syncTasks(ids,finished){
+  if(finished||ids.some(id=>!s.active.includes(id))){s.trick=null;if(s.earSession)stopHeadphones()}
+  if(s.breakScene&&(finished||!ids.some(id=>s.active.includes(id))))endBreak(false);
+  if(s.startle&&(finished||!ids.some(id=>s.startle.ids.includes(id))))s.startle=null;
+  if((ids.length||finished)&&(s.woke===null||s.rest!==null)){s.woke=s.t;s.rest=null}
+  if(!ids.length&&(s.active.length||finished))keepAwake();
+  s.active=ids;
+  if(finished>0){s.done+=finished;if(s.end===null){s.end=s.t;finished--}s.pending+=finished}
+ }

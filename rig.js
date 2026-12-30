@@ -1,7 +1,7 @@
 // All poses use this one rig. Dimensions are in a 290 × 236 artboard.
 // Face proportions and palette traced from the seated reference: wide rings,
 // mint ear triangles, warm outline, second little face at the crown.
-const coat='#0b0808', line='#352820', cream='#fcf8d9', mint='#b0cc93';
+const coat='#100f12', line='#392d26', cream='#fcf8d9', mint='#b0cc93';
 const sin=Math.sin,cos=Math.cos,pi=Math.PI;
 const clamp=(x,a=0,b=1)=>Math.min(b,Math.max(a,x));
 function smooth(a,b,x){const u=clamp((x-a)/(b-a));return u*u*(3-2*u)}
@@ -32,19 +32,26 @@ function drawPencilMarks(c,t){
  c.stroke();
 }
 const tailLengths=[14,14,15,15,14,12,10,8];
-const curledTail=[[100,173],[84,169],[68,172],[57,183],[61,194],[76,199],[93,200],[108,199],[122,195]];
+const curledTail=[[166,181],[180,182],[193,184],[207,186],[218,184],[225,179],[230,172],[231,164],[230,157]];
+const heldTail=[[175,177],[194,176],[204,162],[195,146],[178,139],[157,143],[136,145],[122,138],[121,126]];
 const mix=(a,b,u)=>a+(b-a)*u;
-function tailOutline(angles,x,y,tuck,restX){
+function tailOutline(angles,x,y,tuck,flick,v){
  const center=[],left=[],right=[];
  for(let i=0;i<=angles.length;i++){
-  center.push([mix(x,restX(curledTail[i][0]),tuck),mix(y,curledTail[i][1],tuck)]);
+  const u=i/angles.length;
+  const tx=mix(x,mix(curledTail[i][0],heldTail[i][0]-3*v.roll*u,v.hug),tuck);
+  const ty=mix(y,mix(curledTail[i][1]+flick*u**3,heldTail[i][1]-10*v.roll*u,v.hug),tuck);
+  // Sway from the base. A trailing bend at the tip keeps the length visible.
+  const sway=v.tailSide*14*u*u;
+  center.push([mix(tx,114-82*sin(u*1.67)+sway,v.phones),
+               mix(ty,181+12*sin(pi*u)-u**3*(32+15*v.nod)-sway,v.phones)]);
   if(i<angles.length){x+=tailLengths[i]*cos(angles[i]);y+=tailLengths[i]*sin(angles[i])}
  }
  let nx,ny;
  for(let i=0;i<center.length;i++){
   const prev=center[Math.max(0,i-1)],next=center[Math.min(i+1,center.length-1)];
   const dx=next[0]-prev[0],dy=next[1]-prev[1],d=Math.hypot(dx,dy)||1;
-  const r=7.1-3.8*smooth(.08,1,i/angles.length);nx=-r*dy/d;ny=r*dx/d;
+  const r=7.1-(3.8-3*v.phones-2*v.hug)*smooth(.08,1,i/angles.length);nx=-r*dy/d;ny=r*dx/d;
   left.push([center[i][0]+nx,center[i][1]+ny]);right.push([center[i][0]-nx,center[i][1]-ny]);
  }
  // Midpoint quadratics round the joints; continue around the tip in its own tangent direction.
@@ -55,8 +62,6 @@ function tailOutline(angles,x,y,tuck,restX){
 // Cubics fitted to the matted reference (ears, crown companion and neck excluded).
 // Registered to the same 129-unit skull as the seated rig, not the picture's bounding box.
 const workCheeks=[[-64.47,7.05],[-62.6,-16.48],[-48.96,-38.6],[-28.93,-50.63],[-9.1,-56.18],[15.24,-58.5],[32.53,-46.33],[48.09,-35.14],[65.4,-19.44],[63.85,3.93],[65.98,22.17],[57.82,42.12],[40.09,50.37],[15.76,60.66],[-12.11,59.29],[-36.22,49.3],[-55.84,42.58],[-59.2,24.25],[-64.47,7.05]];
-const workFur=typeof Image==='function'?new Image():null;
-if(workFur)workFur.src='stickers/work-cheeks.png';
 // Crown and visible cheek/jaw samples from the first frame of look.gif, with the
 // ear triangles and narrow neck omitted. Keep this curve even when the cat is idle.
 const gifCheeks=[[-64.53,.89],[-67.82,-22.23],[-53.9,-47.35],[-29.82,-51.62],[-9.03,-56.7],[14.59,-57.43],[34.26,-48.06],[54.02,-43.51],[67.71,-22.57],[64.53,-2.67],[64.65,13.91],[58.55,30.77],[44.94,40.94],[18.32,60.53],[-20.56,58.94],[-47.62,40.94],[-60.19,31.9],[-66.91,16.01],[-64.53,.89]];
@@ -70,41 +75,48 @@ function cheekOutline(q,w,profile){
  return d+'Z';
 }
 function paint(canvas,s){
- const c=canvas.getContext('2d');const scale=canvas.width/290;c.setTransform(scale,0,0,scale,0,0);c.clearRect(0,0,290,236);
+ const c=canvas.getContext('2d');c.setTransform(canvas.width/290,0,0,canvas.height/236,0,0);c.clearRect(0,0,290,236);
  const t=s.t,v=s.rig,alarm=v.alarm||0,awake=v.up,work=v.work,blink=s.eye(t),tiny=s.eye(t-.12);
  const shape=(str,fill=coat,stroke=line,w=3)=>{const p=new Path2D(str);if(fill){c.fillStyle=fill;c.fill(p)}if(stroke){c.strokeStyle=stroke;c.lineJoin='round';c.lineCap='round';c.lineWidth=w;c.stroke(p)}};
  const oval=(x,y,rx,ry,fill,stroke=null,w=2)=>{c.beginPath();c.ellipse(x,y,rx,ry,0,0,2*pi);if(fill){c.fillStyle=fill;c.fill()}if(stroke){c.lineWidth=w;c.strokeStyle=stroke;c.stroke()}};
  const at=(x,y,angle,draw)=>{c.save();c.translate(x,y);c.rotate(angle);draw();c.restore()};
  const capX=87+26*capOffset(),capY=204;
- const settle=1-awake*(1-v.loaf),fold=smooth(0,.83,settle),chin=smooth(.23,1,settle);
- const leftNest=v.tuckLeft||0,rumpX=x=>x+59*leftNest,pawX=x=>x-42*leftNest;
- const haunch=v.haunch*(1-fold),yaw=1.43*v.back+.32*chin,profile=sin(yaw);
- oval(130+v.slide*.7-4*fold,203,57+14*fold,3.4,'#cdd3bc');
- if(s.portrait!==1)at(capX,capY,.16*sin(capOffset()*16),()=>{
-  c.globalAlpha*=1-(s.portrait||0);
+ const settle=1-awake*(1-v.loaf);
+ const fold=smooth(0,.78,settle),chin=smooth(.26,1,settle);
+ const curl=v.hug,rock=v.roll,back=v.turn,stretch=v.stretch;
+ const music=v.phones,napTime=s.trick?.key==='nap'?s.t-s.trick.at:s.antic==='nap'?s.anticTime:t;
+ const phase=2*pi*napTime/2.85,rest=chin*(1-curl);
+ const shoulder=7*curl+8*rock-5*back;
+ const rump=182-9*curl-7*rock+7*stretch;
+ oval(130+v.slide+5*fold,203,57+34*fold-12*curl-12*v.hop,3.4-.8*v.hop,'#cdd3bc');
+ const yaw=.38*back-.085*v.gaze,profile=sin(yaw);
+ if(v.cap>.001)at(capX,capY,.16*sin(capOffset()*16),()=>{
+  c.globalAlpha*=v.cap;
   oval(0,0,9,4,'#86bcb1','#526e65',1.4);oval(0,-2.8,9,3.8,'#ccede0','#526e65',1.4);oval(4*sin(10*capOffset()),-3,1.8,1,'#689e91');
  });
  if(v.leaf>.01){c.save();c.globalAlpha=v.leaf;at(v.leafX,v.leafY,.42*sin(t*4),()=>{shape('M-9 4 Q-7 -7 11 -7 Q11 5 -9 4Z','#c5ab55','#84713e',1.4);shape('M-12 6 L7 -4',null,'#84713e',1)});c.restore()}
- c.save();c.translate(130+v.slide,200-v.hop*17);c.scale(1+.11*v.crouch,1-.44*v.crouch);c.rotate(v.lean);c.translate(-130,-200);
- const hip=171+11*fold-2.3*alarm,breath=sin(t*mix(2.05,1.58,fold));
- const hy=107+(v.faceY||0)+18*fold+22*chin+v.dip*24+v.push*v.dip*7+breath*mix(1.15,.55,chin);
- const hx=(v.faceX||0)+mix(120,pawX(158),chin)-13*profile-4*haunch+v.push*v.dip*9+v.dip*9;
- const wrap=smooth(.27,1,settle),tail=tailOutline(s.tailPose.angles,106+14*haunch,hip+12,wrap,rumpX);
+ // Keep the planted feet fixed while the shoulder and neck compress.
+ c.save();c.translate(130+v.slide,200-v.hop*16);c.rotate(v.lean);c.translate(-130,-200);
+ const breath=mix(sin(t*2.05),sin(phase),fold);
+ const hip=171+11*fold-2.3*alarm+12*v.crouch;
+ const hy=107+v.faceY+18*fold+21*chin+24*v.crouch-3*curl+v.dip*24+v.push*v.dip*7+
+  breath*mix(1.1,1.4,chin)-4*stretch-1.5*back-2.3*rock;
+ const hx=v.faceX+9*v.crouch+mix(120,96,chin)+shoulder+5*music+v.push*v.dip*9+v.dip*9-11*stretch;
+ const wrap=smooth(.21,.88,settle);
+ const tail=tailOutline(s.tailPose.angles,106,hip+12,wrap,5*cos(phase-.6)+22*back-15*stretch,v);
  shape(tail,coat,line,2.7);
- // The haunch settles first. The shoulder, cheek and curled paws have their own ground contacts.
- const pt=(x,y,X,Y)=>[mix(x,rumpX(X),fold),mix(y,Y,fold)];
- // The GIF's torso narrows under the jaw and rounds out into one seated haunch.
- // The planted belly and paw contacts are shared by rest and work.
- shape('M'+pt(96,200,63,193)+' C'+pt(69,198,49,182)+' '+pt(85,177,56,150)+' '+pt(hx-16,hy+43,79,135+breath)+
-  ' Q'+pt(hx+5,hy+16,107,113+breath)+' '+pt(hx+23+11*haunch,hy+43,144,140)+
-  ' C'+pt(149+12*haunch,171,152,143)+' '+pt(170+9*haunch,188,174,179)+' '+pt(158+7*haunch,198,168,193)+
-  ' Q'+pt(145,205,128,210)+' '+pt(96,200,63,193)+'Z');
- const pawsOut=Math.max(work,fold,haunch,v.capPaw,v.wave,v.reach,v.cover);
- const nearStep=smooth(.30,1,haunch),farStep=smooth(0,.65,haunch);
+ // Lower the sternum before the chin. During a stretch the hips stay high
+ // while the front paws reach forward and plant independently.
+ const pt=(x,y,X,Y)=>[mix(x+(126-x)*.24*music,X,fold),mix(y,Y,fold)];
+ const arch=37*stretch+9*curl+12*v.kick;
+ shape('M'+pt(96,200,107+shoulder,197)+' C'+pt(69-6*v.crouch,198,90+shoulder,183)+' '+pt(85-5*v.crouch,177,107,159)+' '+pt(hx-16,hy+43,134,153+breath-arch*.35)+
+  ' Q'+pt(hx+5,hy+16,rump-7,127+5*breath-arch)+' '+pt(hx+23,hy+43,rump+16,149+2*breath-arch)+
+  ' C'+pt(149,171,rump+28,158-arch)+' '+pt(170,188,rump+38,196)+' '+pt(158,198,rump+19,197)+
+  ' Q'+pt(145,205,157,202)+' '+pt(96,200,107+shoulder,197)+'Z');
+ const pawsOut=Math.max(work,v.capPaw,v.wave,v.reach,v.map)*(1-fold);
  c.save();c.globalAlpha*=pawsOut;
- oval(mix(103+4*haunch,rumpX(85),fold),197,12-3*fold,5-2*fold,coat,line);oval(mix(145+6*haunch,rumpX(111),fold),197,12-3*fold,5-2*fold,coat,line);c.restore();
- if(pawsOut<1){c.save();c.globalAlpha*=.75*(1-pawsOut);shape('M96 196 Q99 200 105 199 M143 199 Q149 200 151 196',null,line,1.5);c.restore()}
- if(haunch>.01||fold>.01){const h=Math.max(haunch,fold),x=mix(153,rumpX(87),fold),y=mix(180,177,fold);shape('M'+x+' '+y+' q'+(-12*h)+' '+(-2*h)+' '+(-15*h)+' '+(9*h)+' q-1 '+(6*h)+' '+(8*h)+' '+(8*h),null,line,2*h)}
+ oval(103,197,12,5,coat,line);oval(145,197,12,5,coat,line);c.restore();
+ if(pawsOut<1){c.save();c.globalAlpha*=.75*(1-pawsOut)*(1-fold);shape('M96 196 Q99 200 105 199 M143 199 Q149 200 151 196',null,line,1.5);c.restore()}
  // The prop stays on the table. Reach only starts after the gaze has arrived.
  const push=v.push,lift=v.stamp,place=v.paper,paperX=174+push*22,paperY=194,tilt=-.045+.07*push;
  if(place>.005){c.save();c.globalAlpha=place;
@@ -149,107 +161,214 @@ function paint(canvas,s){
  });c.restore()}
  const gripX=nipX+11*cos(pencilAngle),gripY=nipY+11*sin(pencilAngle),write=v.penPaw;
  c.save();c.globalAlpha=(1-v.cover)*pawsOut;
- const foreX=mix(mix(145+12*v.reach+37*v.seal,158,keys),edgeX,v.grip),foreY=mix(mix(198-5*v.reach-lift*14,191-14*v.keyR,keys),edgeY,v.grip);
- arm(mix(115-11*haunch,pawX(143),fold),hip-6,mix(mix(114+(capX+3-114)*v.capPaw,134,keys)+27*write-18*farStep,pawX(149),fold),mix(mix(198-v.brace*1.5-v.wave*25+4*v.capPaw,194-13*v.keyL,keys)-5*sin(pi*farStep),197,fold),v.capPaw>.02?-1:1);
- arm(mix(145-13*haunch,pawX(154),fold),hip-6,mix(mix(foreX,gripX,write)-22*nearStep,pawX(167),fold),mix(mix(foreY,gripY,write)-5*sin(pi*nearStep),198,fold),1);
+ const pounce=v.leaf*v.reach;
+ const foreX=mix(mix(145+12*v.reach+37*v.seal,158,keys),edgeX,v.grip)+12*pounce*v.hop;
+ const foreY=mix(mix(198-5*v.reach-lift*14,191-14*v.keyR,keys),edgeY,v.grip)+pounce*(5-11*v.hop);
+ arm(115,hip-6,mix(114+(capX+3-114)*v.capPaw+18*pounce,134,keys)+27*write,mix(198-v.brace*1.5-v.wave*25-10*pounce*v.hop+4*v.capPaw,194-13*v.keyL,keys),v.capPaw>.02?-1:1);
+ arm(145,hip-6,mix(foreX,gripX,write),mix(foreY,gripY,write),1);
  c.restore();
- if(wrap>.001){c.save();c.beginPath();c.rect(0,208-23*wrap,225,35);c.clip();shape(tail,coat,line,2.7);c.restore()}
- at(hx,hy,(v.faceAngle||0)-.12*chin-.045*v.back+.075*v.dip+.09*v.push+.05*v.poke-.072*smooth(.02,.96,work),()=>{
-  c.scale((1-.12*profile*profile-.08*v.crouch)*(1-.025*chin),(1+.35*v.crouch)*(1-.04*chin));
+ const bodySpace=music>.02||settle>.05?c.getTransform():null;
+ const headTilt=v.faceAngle-.62*chin-.12*curl-.95*rock-.41*back+.42*stretch+.075*v.dip+.09*v.push+.05*v.poke-.072*smooth(.02,.96,work);
+ const chinUp=smooth(.12,1,v.nod),gear=smooth(.45,.94,music);
+ at(hx,hy,headTilt,()=>{
+  const squash=.035*v.crouch+.022*stretch+.018*rock-.018*v.hop;
+  c.scale((1-.07*profile*profile)*(1-.13*chin+squash),1-.11*chin-squash);
   const sideView=smooth(.1,1.43,yaw),faceFit=smooth(.02,.96,work)*(1-sideView);
   const ear=(side,inFront=false)=>{
-   const depth=side*profile;
-   at(side*(47-22*sideView)+16*sideView,-31-8*sideView+2*depth,.12*side*chin-.09*v.ear*side,()=>{
-    c.scale(-side*(1+.15*depth),1+.08*depth);
+   const depth=side*profile,near=side>0;
+   const ex=side*(47-22*sideView-3*chin-5*rock)+16*sideView+8*back;
+   const ey=-31-8*sideView+2*depth+18*chinUp-7*rest+6*rock;
+   const twitch=.17*side*Math.max(0,sin(t*1.35+side))**32;
+   at(ex,ey,.56*side*chinUp+.12*side*chin-.15*v.ear*side+.022*sin(t*2+side)+twitch,()=>{
+    c.scale(-side*(1+.15*depth+.15*rest),1+.08*depth-.2*curl+.21*rest);
     if(inFront){c.beginPath();c.rect(-25,-32,50,11+30*sideView);c.clip()}
     const earFit=(1-sideView)*(.55+.45*faceFit);
-    const e=(x,y,X,Y)=>[mix(x,X,earFit),mix(y,Y,earFit)],near=side>0;
+    const e=(x,y,X,Y)=>[mix(x,X,earFit),mix(y,Y,earFit)];
     if(!inFront)shape('M'+e(-12,23,near?-17:-12,51)+' Q'+e(-22,-9,near?-45:-35,-4)+' '+e(-14,-27,near?-34:-25,near?-12:-17)+' Q'+e(-12,-32,near?-16:-7,near?-27:-31)+' '+e(14,-15,23,-18)+' L'+e(22,9,24,15)+'Z');
     c.scale(1-(side<0 ? .66 : .17)*sideView,1);
+    c.globalAlpha*=1-smooth(.2,.79,back);
     const tip=e(-13,-21,near?-31:-23,near?-8:-15);
     shape('M'+tip+' L'+e(4,-8,near?-10:-5,near?7:-3)+' '+e(-13,8,near?-18:-15,40)+' Q'+e(-18,-6,near?-37:-31,10)+' '+tip+'Z',mint,null)
    });
   };ear(-1);ear(1);
+  // Both cups use the bridge endpoints in head space. The skull always occludes the bridge.
+  const mountY=-5*(1-gear)+2*chinUp;
+  if(gear>0){
+   c.save();c.globalAlpha*=gear;c.translate(0,mountY);
+   const band='M-62 0 C-70 -80 70 -80 62 0';
+   shape(band,null,line,10);shape(band,null,'#a47559',5);
+   c.restore();
+  }
   const headPt=(x,y,X,Y)=>[mix(x,X,sideView),mix(y,Y,sideView)];
   const skull=cheekOutline([headPt(-64,7,-65,9),headPt(-64,-41,-62,-39),headPt(-28,-49,-20,-48),headPt(5,-57,14,-55),headPt(33,-47,40,-43),headPt(65,-39,64,-29),headPt(65,4,61,4),headPt(68,43,60,37),headPt(39,49,29,47),headPt(0,60,-2,53),headPt(-36,49,-41,39),headPt(-62,43,-67,31),headPt(-64,7,-65,9)],faceFit,sideView);shape(skull);
-  if(faceFit>.5 && workFur?.complete && workFur.naturalWidth){
-   c.save();c.clip(new Path2D(skull));c.globalAlpha*=smooth(.5,.99,faceFit);
-   c.drawImage(workFur,-66,-57,132,116);c.restore();
-  }
   // In profile the near ear covers the crown. Its inner triangle stays readable at pet size.
   if(sideView>.01)ear(1,true);
   function eye(x,y,rx,ry,open,gaze,fit){
    c.save();c.translate(x,y);
    const surprise=rx>12?alarm:alarm*.33;
    rx*=1+.09*surprise;ry*=1-.17*surprise;
-   const o=clamp(open),lid='M'+(-rx*.76)+' 2 Q0 '+(ry*.30*(1-o)-2.1*ry*o)+' '+(rx*.76)+' 1';
-   if(o<.12){shape(lid,null,'#6a5342',2.5);c.restore();return}
-   c.save();if(o<.97){const w=rx*(.76+.4*o);c.beginPath();c.moveTo(-w,2);c.bezierCurveTo(-w,-ry*1.57*o,w,-ry*1.57*o,w,1);c.bezierCurveTo(w,ry*(.20+1.4*o),-w,ry*(.20+1.4*o),-w,2);c.clip()}
+   const o=smooth(.12,.93,open),singing=rx>12?music:0;
+   const edge=rx*(.74+.04*singing),curve=mix(ry*(.29-1.85*o),-9,Math.max(singing,rx>12?v.smile:0));
+   const lid='M'+(-edge)+' 2 Q0 '+curve+' '+edge+' 1';
+   if(o<.24){c.save();c.globalAlpha*=1-smooth(.06,.24,o);shape(lid,null,singing>.5?'#976447':'#bc9d78',2.8+.7*singing);c.restore()}
+   if(o<=.06){c.restore();return}
+   c.globalAlpha*=smooth(.06,.24,o);
+   // Keep the pupil behind the two moving eyelids as they close.
+   const aperture=mix(1,o,.38*singing);
+   c.save();c.scale(1,aperture);
+   if(o<.99){
+    const w=rx+2,h=(ry+2)*o/aperture,low=1.5+ry*.12*(1-o);
+    c.beginPath();c.moveTo(-w,low);
+    c.bezierCurveTo(-w,low-1.44*h,w,low-1.44*h,w,low);
+    c.bezierCurveTo(w,low+1.44*h,-w,low+1.44*h,-w,low);c.clip();
+   }
    oval(0,0,rx,ry,cream,line,3.3);
-   const pw=rx*(.56+.15*fit-.27*surprise),ph=ry*(.69+.035*fit-.39*surprise);
+   const pw=rx*(.56+.15*fit-.27*surprise-.11*singing),ph=ry*(.69+.035*fit-.39*surprise-.1*singing);
    const px=fit?clamp(gaze*rx*.20,-rx+pw+.8,rx-pw-.8):gaze*rx*.20;
    oval(px,2+v.gazeY*ry*.12,pw,ph,coat,line,3);c.restore();
    c.restore()
   }
   // Each eye wraps around the cheek; the far eye disappears behind the contour in profile.
-  const g=v.gaze;
+  const g=v.gaze,closed=music*v.squint,eyeY=-21*v.nod;
   function wrappedEye(side,r,rx,ry,open){
    const phi=side*.515-yaw,z=cos(phi);if(z<=.045)return;
    const f=r>40?1-sideView:0,near=side>0;
-   at(mix(r*sin(phi)*(1-.17*sideView),mix(near?27.4:-29.2,near?34.56:-31.86,faceFit),f),mix(1+Math.abs(profile)*1.8,near?-.03:.40,f),-.06*sideView+f*(near?-.065:.045),()=>{
-    c.scale(z/cos(.515),1);eye(0,0,mix(rx,mix(24.8,near?26.73:28.60,faceFit),f),mix(ry,mix(31.6,near?33.01:32.75,faceFit),f),open,g,f*(.45+.55*faceFit))
+   at(mix(r*sin(phi)*.93,mix(near?27.4:-29.2,near?34.56:-31.86,faceFit),f),mix(1+Math.abs(profile)*1.8,near?-.03:.40,f),-.06*sideView+f*(near?-.065:.045),()=>{
+    if(r>40){c.translate(0,eyeY);c.rotate(-side*.06*closed)}
+    c.scale(mix(z/cos(.515),1,f),1);eye(0,0,mix(rx,mix(24.8,near?26.73:28.60,faceFit),f),mix(ry,mix(31.6,near?33.01:32.75,faceFit),f),open,g,f*(.45+.55*faceFit))
    });
   }
   c.save();c.clip(new Path2D(skull));
-  for(const side of [-1,1])wrappedEye(side,62,26,35,v.lids*(1-blink)*(1-v.squint));
-  at(-56*profile,0,0,()=>{c.scale(Math.max(.33,cos(yaw)),1);if(alarm>.05)oval(0,40,2.5*alarm,3.7*alarm,'#95d7d5',line,1.4);else shape('M-5 40 Q0 44 5 39',null,line,2.4);if(v.smile>.005){c.save();c.globalAlpha=v.smile;shape('M-5 39 Q0 40 5 39 L0 '+(40+8*v.smile)+' Z','#95d7d5',null);c.restore()}});
-  c.restore();
-  if(v.cover>.01){for(const side of [-1,1]){const lift=v.cover*(side<0?1:1-.72*v.peek);at(side*(26+8*(1-lift)),51-36*lift,side*.22,()=>{c.save();c.globalAlpha=v.cover;shape('M-9 5 Q-13 -10 -8 -14 Q-5 -18 -2 -14 Q2 -19 5 -14 Q10 -14 10 -6 L9 7 Q1 16 -9 5Z',coat,'#584336',2.8);c.restore()})}}
-  at(3*profile,-58+8*chin+sin(t*2-.4)*.65,.16*chin+.025*sin(t*1.8),()=>{
-   shape('M-20 9 Q-25 -2 -18 -13 L-16 -20 Q-14 -22 -9 -16 Q1 -20 11 -17 L16 -22 Q20 -24 21 -11 Q29 2 22 10 Q0 17 -20 9Z');
-   const open=v.lids*(1-tiny)*(1-.94*chin);for(const side of [-1,1])wrappedEye(side,21,7.5,9.5,open);
+  c.translate(3*g*(1-work),-66*back-6*chin+2*v.gazeY);
+  c.globalAlpha*=1-smooth(.55,.87,back);
+  const open=v.lids*(1-blink*(1-music))*(1-v.squint);
+  for(const side of [-1,1]){
+   const reveal=side>0?v.peek*v.cover:0;
+   wrappedEye(side,62,26,35,Math.max(open,reveal));
+  }
+  at(-24*profile,0,0,()=>{
+   c.scale(Math.max(.33,cos(yaw)),1);
+   const mouth=mix(40,eyeY+17-7*chinUp,smooth(.28,.70,closed));
+   if(alarm>.05)oval(0,40,2.5*alarm,3.7*alarm,'#95d7d5',line,1.4);
+   else if(music>.1){
+    const sing=music*clamp(.39+.29*open+v.nod);
+    if(sing>.04)shape('M-7 '+mouth+' q7 3 14 0 q-7 '+(24*sing)+' -14 0Z','#8fc9c6',line,2);
+    else shape('M-6 '+mouth+' q6 6 12 0',null,'#976447',2.8);
+   }else{
+    const sleepy=rest*(1-smooth(.08,.4,open))*(1-v.yawn);
+    const mouthY=39-19*sleepy-9*v.yawn-9*curl;
+    const gap=19*v.yawn+8*v.smile+sleepy*(7+5*cos(phase));
+    if(gap>.55){
+     const w=4+.35*gap;
+     shape('M'+(-w)+' '+mouthY+' q'+w+' 3 '+(2*w)+' 0 q'+(-w)+' '+(1.8*gap)+' '+(-2*w)+' 0 Z','#95d7d5',line,1.4);
+    }else shape('M-5 39 Q0 44 5 39',null,'#604333',2.3);
+   }
   });
+  c.restore();
+  if(v.cover>.005){
+   for(const side of [-1,1]){
+    const lift=v.cover*(side<0?1:1-.76*v.peek),y=79-76*lift,x=side*(21+8*lift);
+    const d='M'+(side*19)+' 66 Q'+(side*48)+' 54 '+x+' '+y;
+    c.save();c.globalAlpha*=smooth(0,.31,v.cover);
+    shape(d,null,'#493629',21);shape(d,null,coat,16);
+    at(x,y,.12*side,()=>{
+     shape('M-9 6 Q-13 -11 -7 -13 Q-4 -16 -2 -13 Q2 -18 6 -13 Q13 -13 9 6',coat,'#524031',2.4);
+     shape('M-2 -13 L-2 -10 M6 -13 L5 -10',null,'#524031',1.4);
+    });
+    c.restore();
+   }
+  }
+  if(gear>0){
+   for(const side of [-1,1])at(side*62,mountY,side*.10,()=>{
+    c.globalAlpha*=gear;c.scale(side,1);
+    shape('M-10 -26 C0 -34 17 -29 18 -5 Q21 26 6 28 Q-8 31 -11 23 Q-4 2 -10 -26Z','#ad795c',line,3);
+    oval(9,0,5,19,'#76503e');oval(9,-6,3,9,'#98674e');
+   });
+  }
+  // The little cat springs to the shoulders before the cheek reaches the ground.
+  // Both endpoints are in body space, so turning the head cannot drag the landing point.
+  const top=-58+.65*sin(2*t-.4)+1.9*v.nod;
+  const seat=smooth(.05,.7,settle),hopOff=smooth(.02,.94,music),off=seat+hopOff*(1-seat);
+  c.save();
+  if(off>0){
+   const crown=new DOMPoint(3*profile,top).matrixTransform(bodySpace.inverse().multiply(c.getTransform()));
+   const perchX=rump+7*curl;
+   const perchY=133+3*breath-.94*arch+3*curl;
+   c.setTransform(bodySpace);
+   if(hopOff>0)oval(236,204,hopOff*(19-.23*v.beatHop),2.3,'#cdd3bc');
+   c.translate(mix(crown.x,mix(perchX,236,hopOff),1-(1-off)**2),
+               mix(crown.y,mix(perchY,189-v.beatHop,hopOff),off**2)-15*sin(pi*off));
+   c.rotate(headTilt*(1-off)+.11*seat-.23*rock);
+   c.scale(1-.12*seat,1-.21*seat);
+  }else c.translate(3*profile,top);
+  at(0,0,(.16*chin-.28*v.faceAngle)*(1-off)+.025*sin(t*1.8),()=>{
+   shape('M-20 9 Q-25 -2 -18 -13 L-16 -20 Q-14 -22 -9 -16 Q1 -20 11 -17 L16 -22 Q20 -24 21 -11 Q29 2 22 10 Q0 17 -20 9Z');
+   const open=(1-tiny)*(1-hopOff)*mix(v.lids*(1-v.squint),Math.max(curl,back*.81),seat);
+   for(const side of [-1,1])wrappedEye(side,21,7.5,9.5,open);
+   const note=smooth(4,23,v.beatHop);
+   if(note>0)shape('M-3 3 L3 3 L0 '+(3+10*note)+' Z','#8fc9c6',null);
+  });
+  c.restore();
+  if(alarm>.01){
+   c.save();c.globalAlpha*=alarm;
+   for(let i=0;i<3;i++)at(76+8*i,-44+8*i-6*alarm,.15+i*.32,()=>{
+    shape('M0 -14 L0 -4',null,'#d38a45',4);oval(0,2,2,2,'#d38a45');
+   });
+   c.restore();
+  }
  });
+ // The heel stays on the floor as the knee bends. The toes follow the arc of the wrist.
+ if(fold>.01){
+  const plant=smooth(.10,.86,fold),reach=stretch*fold;
+  // A continuous elbow and rounded paw, with a short crease where the toes meet.
+  function leg(x,y,cx,cy,px,py,width){
+   const d='M'+x+' '+y+' Q'+cx+' '+cy+' '+px+' '+py;
+   shape(d,null,'#493629',width+4);shape(d,null,coat,width);
+   at(px,py,Math.atan2(py-cy,px-cx),()=>{
+    oval(0,0,width*.57,width*.49,coat);
+    shape('M'+(width*.49)+' -2 l-3 1 M'+(width*.49)+' 2 l-3 .5',null,'#513a2c',1.25);
+   });
+  }
+  const kick=v.kick,fore=v.fore;
+  c.save();c.globalAlpha*=plant*(1-smooth(.58,.91,back));
+  if(reach>.01){
+   c.save();c.globalAlpha*=smooth(.01,.35,reach);
+   leg(112,180,94,189,74-23*reach,192,14);
+   c.restore();
+  }
+  if(curl>.01){
+   // The far arm slips behind the tail and the near paw closes over it.
+   c.save();c.globalAlpha*=smooth(.1,.8,curl);
+   leg(146,171,173,151,146-7*rock,129-11*rock,15);
+   c.beginPath();c.rect(78,80,155,96);c.clip();
+   shape(tail,coat,line,2.7);c.restore();
+  }
+  const kneeX=mix(153,rump-1,plant);
+  leg(kneeX,184-16*reach-8*kick,kneeX+17*kick-7,194-19*kick,
+   kneeX+12-8*curl+9*kick,192-44*kick,16);
+  const px=mix(113,81,plant)-15*reach+54*fore-6*rock,py=193-41*fore-9*rock;
+  leg(mix(129,141,plant)+shoulder,185-9*fore,112-21*reach+53*fore,192-13*fore,px,py,16);
+  c.restore();
+ }
+ if(rest>.1&&v.lids<.25&&(v.up<.95||s.trick?.key==='nap'||s.antic==='nap')){
+  for(let i=0;i<3;i++){
+   const u=(napTime%2.85)-.45-.36*i;
+   if(u<0||u>1.14)continue;
+   at(174+24*u+11*(2-i),103-23*u-9*(2-i),-.27,()=>{
+    c.globalAlpha*=rest*(1-smooth(0,.25,v.lids))*smooth(0,.18,u)*(1-smooth(.77,1.14,u));
+    c.scale(.75+.45*u,.75+.45*u);shape('M-6 -6 L6 -6 -6 6 6 6',null,'#705139',2.7);
+   });
+  }
+ }
+ if(v.map>.001){
+  c.save();c.globalAlpha*=v.map;
+  at(130,179+16*(1-v.map)+sin(t*2),.055*sin(t*2.5),()=>{
+   shape('M-48 -17 L-15 -11 L15 -17 L48 -11 L45 20 L13 14 L-17 20 L-45 14Z','#f8e6bd','#986643',2);
+   shape('M-15 -10 L-17 19 M15 -16 L13 13',null,'#ceb586',1.4);
+   shape('M-36 2 Q-12 -11 -4 4 T30 1',null,'#669e92',3);
+   shape('M26 -6 L36 5 M36 -6 L26 5',null,'#c05d4c',2.5);
+   for(const side of [-1,1])oval(46*side,4,9,8,coat,line);
+  });c.restore();
+ }
  c.restore();
-}
-
-// The GIF and the short rise out of a curled pose use the very same drawing.
-function startleState(t,loaf=0){
- const beat=(a,b,c,d)=>smooth(a,b,t)*(1-smooth(c,d,t));
- const eyes=beat(.025,.18,.49,.75),shoulders=beat(.075,.22,.46,.73);
- const flick=beat(.11,.29,.37,.64)-.28*beat(.37,.51,.55,.74);
- const v={...neutral,up:1,lids:1,capPaw:0,brace:1,alarm:eyes,loaf,tuckLeft:.35,
-  ear:1.8*beat(.005,.12,.42,.7),dip:-.14*shoulders,poke:-.58*beat(.04,.21,.47,.76),
-  gaze:.55*(1-eyes),gazeY:.52*(1-eyes),wave:.12*shoulders};
- return {t:1.1+t,rig:v,penTime:0,portrait:1,eye:()=>0,
-  tailPose:{angles:tailSit.map((a,i)=>a+.85*flick*(i/7)**2)}};
-}
-function paintStartle(canvas,t,loaf=0,anchor=null,work=null){
- const v=startleState(t,loaf),r=v.rig;
- if(anchor){
-  // Close on the old eye axis, then turn towards the viewer while the lids open.
-  const align=1-smooth(.04,.24,t),fold=smooth(0,.83,loaf),chin=smooth(.23,1,loaf);
-  r.faceX=(anchor[0]-(120+(38-42*.35)*chin-13*sin(.32*chin)))*align;
-  r.faceY=(anchor[1]-(107+18*fold+22*chin))*align;r.faceAngle=anchor[2]*align;
-  r.squint=.99*(1-smooth(.080,.156,t));
- }
- if(work){
-  const u=smooth(.60,.78,t);
-  if(u>=1){paint(canvas,work);return}
-  for(const k of Object.keys(r))r[k]=mix(r[k],work.rig[k]||0,u);
-  v.tailPose.angles=v.tailPose.angles.map((a,i)=>mix(a,work.tailPose.angles[i],u));
-  v.portrait=1-u;v.penTime=work.penTime;v.eye=time=>u*work.eye(work.t+(time-v.t));
- }
- paint(canvas,v);
- const beat=(a,b,c,d)=>smooth(a,b,t)*(1-smooth(c,d,t));
- const c=canvas.getContext('2d');
- for(let i=0;i<3;i++){
-  const show=beat(.11+i*.034,.195+i*.034,.46+i*.022,.55+i*.025);
-  if(show<=0)continue;
-  c.save();c.globalAlpha=show;c.translate(183+i*6,43+i*5);c.rotate(.17+i*.29);
-  const rise=3*(1-show);c.translate(0,rise);
-  const mark=new Path2D('M-1 -5 Q-4 -12 -3 -18 Q-2 -21 1 -20 Q4 -19 2 -13 L.6 -5 Z');
-  c.strokeStyle=cream;c.lineWidth=2;c.stroke(mark);c.fillStyle=line;c.fill(mark);
-  c.beginPath();c.ellipse(0,-1.7,1.5,1.6,0,0,2*pi);c.stroke();c.fill();c.restore();
- }
 }

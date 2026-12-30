@@ -1,6 +1,6 @@
-<!doctype html><html><head><meta charset="utf-8"><style>*{box-sizing:border-box}html,body,#actor,canvas{margin:0;padding:0;width:100%;height:100%;background:transparent;overflow:hidden;display:block}</style></head><body><div id="actor"><canvas></canvas></div><script src="stickers/clips.js"></script><script src="stickers/startle.js"></script><script src="rig.js"></script><script src="motion.js"></script><script src="pose-player.js"></script><script src="pocket.js"></script><script>
+<!doctype html><html><head><meta charset="utf-8"><style>*{box-sizing:border-box}html,body,#actor,canvas{margin:0;padding:0;width:100%;height:100%;background:transparent;overflow:hidden;display:block}</style></head><body><div id="actor"><canvas></canvas></div><script src="rig.js"></script><script src="motion.js"></script><script src="pose-player.js"></script><script src="pocket.js"></script><script>
 'use strict';
-const canvas=document.querySelector('canvas'),actor=document.getElementById('actor'),display=createPosePlayer();let previousTime=0,frames=0;
+const canvas=document.querySelector('canvas'),actor=document.getElementById('actor');let previousTime=0,frames=0;
 const pocket=createPocketArt(actor);
 const songPage=performance.timeOrigin.toString(36);let songScene='off';
 reset();s.auto=false;s.earLeaveAt=0;poke();
@@ -9,40 +9,33 @@ window.pet={
  suspendEars(sleep){s.earSuspended=sleep;if(sleep)stopHeadphones()},
  trip(away){
   if(actor.dataset.away===String(away))return;
-  s.earAway=away;if(away){s.startle=null;stopHeadphones()}
+  s.earAway=away;if(away){s.trick=null;s.startle=null;stopHeadphones()}
   actor.dataset.away=String(away);actor.getAnimations().forEach(a=>a.cancel());
   if(away){s.pointer=1;s.hover=1;poke();actor.animate([{transform:'none',offset:0},{transform:'none',offset:.2},{transform:'translate(35%,-3%) rotate(-3deg)',offset:.56},{transform:'translate(105%,0)'}],{duration:1000,easing:'ease-in',fill:'forwards'})}
   else{if(actor.dataset.traveled==='yes'){s.hover=0;poke();actor.animate([{transform:'translate(100%,0)'},{transform:'none'}],{duration:460,easing:'ease-out'})}}
   actor.dataset.traveled=away?'yes':'no'
  },
- tasks(ids,finished){
-  if(s.earSession&&(finished||ids.some(id=>!s.active.includes(id))))stopHeadphones();
-  if(s.breakScene&&(finished||!ids.some(id=>s.active.includes(id))))endBreak(false);
-  if(s.startle&&(finished||!ids.some(id=>s.startle.ids.includes(id))))s.startle=null;
-  if((ids.length||finished)&&(s.woke===null||s.rest!==null)){s.woke=s.t;s.rest=null}
-  if(!ids.length&&(s.active.length||finished))keepAwake();
-  s.active=ids;
-  if(finished>0){s.done+=finished;if(s.end===null){s.end=s.t;finished--}s.pending+=finished}
- },
+ trick:playTrick,
+ tasks:syncTasks,
  input(type,x){
   if(type==='hover'){s.hover=1;s.pointer=clamp(x,-1,1)}
   else if(type==='exit'){s.hover=0}
-  else if(type==='carry'){s.startle=null;stopHeadphones();s.drag=1;s.hover=0}
+  else if(type==='carry'){s.trick=null;s.startle=null;stopHeadphones();s.drag=1;s.hover=0}
   else if(type==='land'){if(s.drag&&actor.dataset.away!=='true')pocket.land(performance.now()/1000);s.drag=0;react('land')}
   else if(type==='recall'){react('smile')}
-  else if(type==='smile'||type==='sideeye'||type==='play'){tapCat(type,display.canStartle())}
+  else if(type==='smile'||type==='sideeye'||type==='play'){tapCat(type)}
  }
 };
 function frame(now){
  s.earClock=now/1000;
  if(previousTime)advance(Math.min((now-previousTime)/1000,.08));previousTime=now;
- const w=Math.round(canvas.clientWidth*devicePixelRatio);if(canvas.width!==w){canvas.width=w;canvas.height=Math.round(w*236/290)}
- const visible=display(canvas,s);
- const ear=visible==='back'&&!s.earSuspended&&!s.drag&&s.end===null&&!s.earAway?s.earSession:null;
+ drawPet(canvas);
+ const listening=s.rig.phones>.7;
+ const ear=listening&&!s.earSuspended&&!s.drag&&s.end===null&&!s.earAway?s.earSession:null;
  if(ear)headphonesVisible();
  const key=ear?songPage+':'+ear.id:'off';
  if(key!==songScene){songScene=key;window.webkit?.messageHandlers?.headphoneSong?.postMessage({scene:ear?.scene||'off',round:key})}
- pocket.frame(now/1000,canvas,visible==='back',!!s.hover,!!s.drag||actor.dataset.away==='true'||s.end!==null);
+ pocket.frame(now/1000,canvas,listening,!!s.hover,!!s.drag||actor.dataset.away==='true'||s.end!==null);
  frames++;requestAnimationFrame(frame)
 }
 requestAnimationFrame(frame);

@@ -89,7 +89,7 @@ def merge(batch,routes,parents,sides=None):
             old.update(status=st,updated=ts);changed=True
         for sid in {row[1] for row in batch} | {row[4] for row in batch if row[4]}:
             old=db.get(hashlib.sha256(sid.encode()).hexdigest()[:20]);uid=routes.get(sid)
-            fields={"sessionID":sid}
+            fields={"sessionID":sid,"source":"trae"}
             if sid in sides:
                 created,title=sides[sid];fields["isSideChat"]=True
                 if created>0:fields["sideCreatedAt"]=created

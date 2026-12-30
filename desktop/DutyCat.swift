@@ -6,9 +6,7 @@ import ApplicationServices
 let app = NSApplication.shared
 let defaults = UserDefaults.standard
 let loginFile = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/LaunchAgents/local.dutycat.pet.plist")
-let ballLimit = 6
-let ballRowPitch:CGFloat = 29, baseHeight:CGFloat = 184
-let wrap = CGFloat(ballLimit * 44 + 2)
+let baseHeight:CGFloat = 208, wrap:CGFloat = 266
 let shelfMargin:CGFloat = 68
 private let catScale:CGFloat = 0.90
 private func scaledArt(_ r:NSRect,around a:NSPoint,scale:CGFloat=catScale)->NSRect{
@@ -22,21 +20,34 @@ final class PetSurface:WKWebView{
     override func hitTest(_ point:NSPoint)->NSView?{nil}
     override var acceptsFirstResponder:Bool{false}
 }
-final class ParentChoices:NSMenu{var childID=0}
-final class Cat:NSView,WKNavigationDelegate,NSMenuDelegate{
+final class PetAction:NSButton {
+    override func acceptsFirstMouse(for event:NSEvent?)->Bool { true }
+    func show(_ name:String,_ icon:String,_ hint:String,marked:Bool=false){
+        title=name;toolTip=hint;setAccessibilityLabel(hint)
+        image=NSImage(systemSymbolName:icon,accessibilityDescription:nil)
+        imagePosition = .imageAbove
+        symbolConfiguration = .init(pointSize:15,weight:.medium)
+        font = .systemFont(ofSize:11,weight:.medium)
+        isBordered=false
+        contentTintColor=marked ? col(0xa74c2c):col(0x305f52)
+        wantsLayer=true;layer?.cornerRadius=11
+        layer?.backgroundColor=marked ? col(0xffdfb1).cgColor:NSColor.clear.cgColor
+    }
+}
+final class Cat:NSView,WKNavigationDelegate{
     override var isFlipped:Bool{true}
     override var acceptsFirstResponder:Bool{false}
     var tick=0.0, drag=false
     var anchor=NSPoint.zero,origin=NSPoint.zero
-    let surface=PetSurface(frame:scaledArt(NSRect(x:-4,y:8,width:186,height:151.4),around:catAnchor),configuration:WKWebViewConfiguration())
+    let surface=PetSurface(frame:NSRect(x:0,y:14,width:178,height:145),configuration:WKWebViewConfiguration())
     var ready=false, pendingEnds=0
     var trip=TripClock(), validDesk=false, sleeping=false, wasAway=false
     lazy var mail=Mailbag(dir:Bundle.main.resourceURL!.appendingPathComponent("Postcards"),store:defaults)
-    let pack=BagButton(frame:NSRect(x:4,y:116,width:38,height:40)), paws=NSButton(frame:NSRect(x:57,y:99,width:48,height:30))
+    let pack=BagButton(frame:NSRect(x:4,y:116,width:38,height:40)), paws=NSButton(frame:NSRect(x:30,y:77,width:165,height:30))
     lazy var album=Album(mail)
     let chest=NSButton(frame:scaledArt(NSRect(x:-66,y:23,width:100,height:128),around:NSPoint(x:-16,y:151),scale:0.75).offsetBy(dx:22,dy:0))
     let pop=NSPopover()
-    let music=HeadphoneMusic(directory:Bundle.main.resourceURL!.appendingPathComponent("Music"),store:defaults)
+    let music=HeadphoneMusic(directory:Bundle.main.resourceURL!.appendingPathComponent("Workbench/desktop/Music"),store:defaults)
     private var sentEarDeparture:Double?
     var postedAt = -10.0
     func travelUI(){
@@ -44,25 +55,98 @@ final class Cat:NSView,WKNavigationDelegate,NSMenuDelegate{
         chest.toolTip="树洞信件屋 · "+String(mail.letters.count-pack.count)+" 封历史来信";chest.setAccessibilityValue(chest.toolTip!)
         let contents="\(pack.count) 张明信片"+(pack.unread ? " · 有新信":"")
         pack.toolTip=contents+"；点开读信，右键换书包";pack.setAccessibilityValue(contents);pack.needsDisplay=true
+        inboxButton.show(pack.unread ? "新信 \(pack.count)" : "收信",pack.unread ? "envelope.fill":"envelope",contents,marked:pack.unread)
         if pop.isShown{album.render()}
     }
+    let travelButton=PetAction(),inboxButton=PetAction(),historyButton=PetAction()
+    private var outing:(place:Place,due:Double)?
+    private var away:Bool { trip.away || outing != nil }
+    func installActions(){
+        let bar=NSView(frame:NSRect(x:-59,y:157,width:296,height:48))
+        bar.appearance=NSAppearance(named:.aqua)
+        bar.wantsLayer=true;bar.layer?.backgroundColor=col(0xfff9ea).cgColor
+        bar.layer?.borderColor=col(0xcabfa6).cgColor;bar.layer?.borderWidth=1;bar.layer?.cornerRadius=15
+        let studio=PetAction(),play=PetAction(),songs=PetAction()
+        studio.show("工作台","macwindow","打开小黑值班室")
+        play.show("互动","pawprint.fill","摸头、逗玩或打个盹")
+        historyButton.show("足迹","map","查看读过的明信片和收藏")
+        songs.show("音乐","music.note.list","选歌、播放与切换平台")
+        let controls:[(PetAction,Selector)]=[
+            (studio,#selector(openStudio)),(travelButton,#selector(toggleTrip)),
+            (inboxButton,#selector(openBag)),(historyButton,#selector(openChest)),
+            (play,#selector(interactions(_:))),(songs,#selector(openMusic))]
+        for (i,pair) in controls.enumerated(){
+            let (b,action)=pair
+            b.frame=NSRect(x:4+i*48,y:3,width:48,height:42)
+            b.target=self;b.action=action;bar.addSubview(b)
+        }
+        addSubview(bar)
+    }
+    @objc func interactions(_ sender:NSButton){
+        let menu=NSMenu()
+        for (name,key) in [("摸摸头","smile"),("伸个懒腰","stretch"),("扑叶子","leaf"),("捂脸偷看","peek"),("抱尾打滚","roll"),("翻身窝好","flop"),("戴耳机","back"),("趴着打盹","nap")] {
+            let item=menu.addItem(withTitle:name,action:#selector(performTrick(_:)),keyEquivalent:"")
+            item.target=self;item.representedObject=key
+        }
+        menu.popUp(positioning:nil,at:p(0,sender.bounds.maxY),in:sender)
+    }
+    @objc func performTrick(_ item:NSMenuItem){
+        guard let key=item.representedObject as? String else{return}
+        if away {recall()}
+        surface.evaluateJavaScript("pet.trick('\(key)')")
+    }
+    @objc func toggleTrip(){
+        if away{recall();return}
+        if mail.archiveProblem || mail.unreadCount>=3 {openBag();return}
+        guard let place=mail.outingPlace() else{
+            let a=NSAlert();a.messageText="暂无可选的旅行地点"
+            a.informativeText="短途旅行会跳过书包和足迹里已有的城市。空闲时小黑还会自动探索新地点。"
+            a.runModal();return
+        }
+        pop.close();trip.reset();outing=(place,tick+30);showTrip();runTrip()
+    }
+    lazy var studio=Workbench(cat:self)
+    @objc func openStudio(){studio.show(music:false)}
+    @objc func openMusic(){studio.show(music:true)}
     func showTrip(){
-        paws.isHidden = !trip.away
-        if trip.away{music.hideScene()}
-        if ready{surface.evaluateJavaScript(trip.away ? "pet.trip(true)":"pet.trip(false)")}
-        wasAway=trip.away
+        paws.isHidden = !away;setNeedsDisplay(surface.frame)
+        travelButton.show(away ? "召回":"出游",away ? "house.fill":"airplane",
+                          away ? "提前叫小黑回来，结束本次旅行":"出门 30 秒，带回一张明信片",marked:away)
+        if away{
+            music.hideScene()
+            paws.title="🐾 小黑出门了 · 点我召回"
+        }
+        if ready{surface.evaluateJavaScript(away ? "pet.trip(true)":"pet.trip(false)")}
+        wasAway=away
     }
     func runTrip(){
-        guard validDesk && !sleeping else{return}
+        guard !sleeping else{return}
+        if let route=outing {
+            let left=Int(ceil(route.due-tick))
+            if left>0 {
+                let caption="🐾 \(route.place.city) · \(left) 秒后回家"
+                if paws.title != caption {paws.title=caption}
+                return
+            }
+            outing=nil
+            if mail.bringPostcard(from:route.place){
+                postedAt=tick;travelUI()
+            }else{
+                showTrip()
+                let a=NSAlert();a.messageText="这张明信片未能保存";a.informativeText="请检查书包和本地存档。";a.runModal()
+            }
+            input("recall")
+        }
+        guard validDesk else{return}
         let busy=jobs.contains{$0.status=="busy"}
         if !busy{mail.scout(tick)}
         if trip.step(tick,busy:busy,count:mail.unreadCount,stampReady:mail.nextStop != nil),mail.deliver(){trip.posted(tick,count:mail.unreadCount);postedAt=tick;travelUI()}
-        if trip.away != wasAway{showTrip()}
+        if away != wasAway{showTrip()}
         syncEarWindow()
     }
     func syncEarWindow(){
         guard ready else{return}
-        let departure=(!validDesk || trip.away || trip.start==nil) ? 0 : trip.start!+trip.leave
+        let departure=(!validDesk || away || trip.start==nil) ? 0 : trip.start!+trip.leave
         guard departure != sentEarDeparture else{return};sentEarDeparture=departure
         let remaining=departure.isFinite ? max(0,departure-tick) : -1
         surface.evaluateJavaScript("pet.earWindow("+String(remaining)+")")
@@ -70,9 +154,9 @@ final class Cat:NSView,WKNavigationDelegate,NSMenuDelegate{
     @objc func snooze(){sleeping=true;music.sleep();if ready{surface.evaluateJavaScript("pet.suspendEars(true)")}}
     @objc func shelfClockChanged(){mail.syncShelfClock()}
     @objc func resumeDesk(){sleeping=false;mail.syncShelfClock();sentEarDeparture=nil;music.wake();if ready{surface.evaluateJavaScript("pet.suspendEars(false)")};lastPoll = -5;lastDate=nil;updateDesk()}
-    @objc func recall(){trip.reset();showTrip();runTrip();input("recall")}
-    @objc func openBag(){openMail(pack,history:false)}
-    @objc func openChest(){openMail(chest,history:true)}
+    @objc func recall(){outing=nil;trip.reset();showTrip();runTrip();input("recall")}
+    @objc func openBag(){openMail(inboxButton,history:false)}
+    @objc func openChest(){openMail(historyButton,history:true)}
     func openMail(_ anchor:NSButton,history:Bool){
         if pop.isShown{let same=album.history==history;pop.close();if same{return}}
         if pop.contentViewController !== album{
@@ -83,7 +167,10 @@ final class Cat:NSView,WKNavigationDelegate,NSMenuDelegate{
         let right=(window?.frame.midX ?? 0)>(window?.screen?.visibleFrame.midX ?? 0)
         pop.show(relativeTo:anchor.bounds,of:anchor,preferredEdge:right ? .minX:.maxX)
     }
+    let codex=CodexFeed()
     func mount(){
+        codex.changed={ [weak self] in self?.mergeJobs() }
+        codex.start(muted:mutedSources)
         surface.setValue(false,forKey:"drawsBackground");surface.underPageBackgroundColor = .clear
         surface.navigationDelegate=self;addSubview(surface)
         surface.configuration.userContentController.add(music,name:"headphoneSong");addSubview(music.button);music.start()
@@ -95,7 +182,11 @@ final class Cat:NSView,WKNavigationDelegate,NSMenuDelegate{
         pack.isBordered=false;pack.target=self;pack.action=#selector(openBag);pack.installStyleMenu();pack.setAccessibilityLabel("小黑的明信片书包");addSubview(pack,positioned:.below,relativeTo:surface)
         chest.title="";chest.image=Bundle.main.url(forResource:"tree-shelf",withExtension:"svg",subdirectory:"Bags").flatMap{NSImage(contentsOf:$0)};chest.imageScaling = .scaleProportionallyUpOrDown
         chest.isBordered=false;chest.target=self;chest.action=#selector(openChest);chest.setAccessibilityLabel("树洞信件屋 · 旅行足迹");addSubview(chest,positioned:.below,relativeTo:pack)
-        paws.title="🐾";paws.isBordered=false;paws.font = .systemFont(ofSize:19);paws.target=self;paws.action=#selector(recall);paws.isHidden=true;paws.toolTip="小黑出去玩了，点爪印叫他回来";addSubview(paws)
+        paws.isBordered=false;paws.font = .systemFont(ofSize:12,weight:.medium)
+        paws.target=self;paws.action=#selector(recall);paws.isHidden=true;paws.toolTip="拖动可移动桌宠，点按会提前召回小黑"
+        paws.appearance=NSAppearance(named:.aqua);paws.wantsLayer=true;paws.layer?.cornerRadius=12
+        paws.layer?.backgroundColor=col(0xfff9ea).cgColor;addSubview(paws)
+        installActions()
         mail.shelfChanged={ [weak self] in self?.travelUI() };album.closeAlbum={ [weak self] in self?.pop.performClose(nil) };travelUI()
         NotificationCenter.default.addObserver(self,selector:#selector(shelfClockChanged),name:.NSSystemClockDidChange,object:nil)
         let nc=NSWorkspace.shared.notificationCenter
@@ -120,13 +211,33 @@ final class Cat:NSView,WKNavigationDelegate,NSMenuDelegate{
         surface.evaluateJavaScript("pet.tasks(["+ids+"],"+String(ends)+")")
     }
     func input(_ name:String,_ x:Double=0){guard ready else{return};surface.evaluateJavaScript("pet.input('"+name+"',"+String(x)+")")}
+    static let sources = [
+        ("desktop","Codex 桌面版"), ("cloud","Codex 云端"),
+        ("codex","Codex 命令与 Hook"), ("agy","Antigravity"), ("claude","Claude Code"),
+        ("gemini","Gemini CLI"), ("trae","TRAE"), ("custom","自定义")
+    ]
+    var mutedSources = Set(defaults.stringArray(forKey:"deskMutedSources") ?? [])
     struct Job:Codable {
         let label:String;let number:Int;var status:String;let updated:Double
         var sessionID:String?,accountID:String?,parentSessionID:String?
+        var source:String?,wrapped:Bool?
+        // Original desk entries had no source. Keep their existing TRAE route.
+        var origin:String { source ?? "trae" }
+        var sourceName:String { Cat.sources.first { $0.0 == origin }?.1 ?? "本地任务" }
+        var shortID:String { origin=="desktop" || origin=="cloud" ? String(number,radix:16).suffix(5).uppercased() : String(number) }
+        var resumeCommand:String? {
+            guard wrapped != true, let id=sessionID, let uuid=UUID(uuidString:id),
+                  uuid.uuidString.lowercased()==id.lowercased() else{return nil}
+            switch origin {
+            case "codex": return "codex resume " + id
+            case "claude": return "claude --resume " + id
+            default: return nil
+            }
+        }
         var isSideChat:Bool?,sideCreatedAt:Double?,sideTitle:String?
         var endedAt:Double?,endStatus:String?
         var conversationURL:URL?{
-            guard let sid=sessionID,let uid=accountID,!sid.isEmpty,!uid.isEmpty else{return nil}
+            guard origin=="trae",let sid=sessionID,let uid=accountID,!sid.isEmpty,!uid.isEmpty else{return nil}
             return Job.link(sid,uid)
         }
         static func link(_ sid:String,_ uid:String)->URL?{
@@ -135,16 +246,8 @@ final class Cat:NSView,WKNavigationDelegate,NSMenuDelegate{
             return link.url
         }
     }
-    struct Slot{let job:Job,rect:NSRect,parent:Int?}
-    var slots:[Slot]=[], parents:[Int:Int]=[:], familyPool:[Job]=[], flatTop:CGFloat?
-    var manualParents=defaults.dictionary(forKey:"deskParents.v1") as? [String:Int] ?? [:]
-    func clickedBall(_ point:NSPoint)->Job?{slots.first{$0.rect.contains(point)}?.job}
-    var pressedJob:Job?
+    var familyPool:[Job]=[]
     let tabOpener=TabOpener()
-    override func acceptsFirstMouse(for event:NSEvent?)->Bool{
-        if let e=event,clickedBall(convert(e.locationInWindow,from:nil)) != nil{return true}
-        return super.acceptsFirstMouse(for:event)
-    }
     struct WatchBook:Codable{var armed:[String:Double]=[:];var notes:[Job]=[]}
     var watch=defaults.data(forKey:"watchBook.v1").flatMap{try? JSONDecoder().decode(WatchBook.self,from:$0)} ?? WatchBook()
     let noteButton=NSButton(),closeNote=NSButton()
@@ -154,10 +257,32 @@ final class Cat:NSView,WKNavigationDelegate,NSMenuDelegate{
         guard let j=j else{return}
         let state=j.status=="done" ? "好了":"已停止"
         noteButton.title="🐾 "+state+" · "+j.label
-        noteButton.toolTip="#"+String(j.number)+" "+j.label+" · "+state+"。点击回到对话"
+        noteButton.toolTip="#"+j.shortID+" "+j.label+" · "+state+(j.origin=="trae" ? "。点击回到对话":"。点击查看任务")
     }
     @objc func takeNote(){guard !watch.notes.isEmpty else{return};watch.notes.removeFirst();saveWatch();showNote()}
+    func showTask(_ j:Job){
+        let alert=NSAlert()
+        alert.messageText=jobLabel(j)
+        if let sid=j.sessionID, j.origin=="desktop" || j.origin=="cloud" {
+            if UUID(uuidString:sid) != nil,let url=URL(string:"codex://threads/"+sid),NSWorkspace.shared.open(url){return}
+            alert.informativeText="无法打开会话，请在 Codex 中查看。"
+            alert.runModal();return
+        }
+        if let command=j.resumeCommand {
+            alert.informativeText="在原项目的终端中运行以下命令以继续会话。\n"+command
+            alert.addButton(withTitle:"复制命令")
+            alert.addButton(withTitle:"关闭")
+            if alert.runModal() == .alertFirstButtonReturn {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(command,forType:.string)
+            }
+        }else{
+            alert.informativeText=j.wrapped==true ? "由命令包装器跟踪，请在原终端查看输出。" : "请在来源应用中查看任务。"
+            alert.runModal()
+        }
+    }
     @objc func openNotice(){guard let j=watch.notes.first else{return}
+        if j.origin != "trae"{showTask(j);takeNote();return}
         let url=jobs.first{$0.number==j.number}?.conversationURL ?? j.conversationURL
         if let url=url,NSWorkspace.shared.open(url){takeNote()}else{
             let m=NSMenu();m.addItem(withTitle:"尚未取得对话链接，纸条已保留",action:nil,keyEquivalent:"")
@@ -189,142 +314,115 @@ final class Cat:NSView,WKNavigationDelegate,NSMenuDelegate{
     }
     let categories=["工作","玩耍","旅行","探索"]
     var labels=defaults.dictionary(forKey:"deskLabels") as? [String:String] ?? [:]
-    var touches=defaults.dictionary(forKey:"deskTouches") as? [String:Double] ?? [:]
-    let ballLifetime:TimeInterval = 30 * 60
-    var nextBallExpiry:TimeInterval = .infinity
     func group(_ j:Job)->String{labels[String(j.number)] ?? "工作"}
-    func ancestry(_ id:Int,_ links:[Int:Int])->[Int]{
-        var chain=[id],n=id
-        while let up=links[n]{chain.append(up);n=up};return chain
-    }
-    func updatePanelRows(_ rows:Int){
-        guard let win=window else{return}
-        let frame=win.frame,h=baseHeight+ballRowPitch*CGFloat(max(0,rows-1))
-        guard h != frame.height else{return}
-        if flatTop==nil{flatTop=frame.maxY}
-        var y=flatTop!-h
-        if let screen=win.screen?.visibleFrame{y=max(screen.minY,min(y,screen.maxY-h))}
-        win.setFrame(NSRect(x:frame.minX,y:y,width:frame.width,height:h),display:true)
-        setBoundsOrigin(p(-shelfMargin,0))
-        if rows<=1{flatTop=nil}
-    }
-    func refreshBalls(){
-        let now=Date().timeIntervalSince1970
-        func recent(_ j:Job)->Double{max(j.updated,touches[String(j.number)] ?? 0)}
-        let eligible=jobs.filter{$0.updated+ballLifetime>now}.sorted{
-            let a=recent($0),b=recent($1);return a==b ? $0.number>$1.number : a>b
-        }
-        let byID=Dictionary(familyPool.map{($0.number,$0)},uniquingKeysWith:{a,_ in a})
-        let bySession=Dictionary(familyPool.compactMap{j in j.sessionID.map{($0,j.number)}},uniquingKeysWith:{a,_ in a})
-        parents.removeAll(keepingCapacity:true)
-        for j in familyPool.sorted(by:{$0.number<$1.number}){
-            if let up=manualParents[String(j.number)] ?? j.parentSessionID.flatMap({bySession[$0]}),
-               byID[up] != nil, !ancestry(up,parents).contains(j.number){parents[j.number]=up}
-        }
-        var ids:[Int]=[]
-        for j in eligible where ids.count<ballLimit {
-            for id in ancestry(j.number,parents).reversed() where !ids.contains(id) && ids.count<ballLimit {ids.append(id)}
-        }
-        slots.removeAll(keepingCapacity:true)
-        var column=0,rows=1
-        func place(_ id:Int,_ depth:Int)->CGFloat{
-            let children=ids.filter{parents[$0]==id},center:CGFloat
-            if children.isEmpty{center=CGFloat(column)*44+22;column+=1}
-            else{let centers=children.map{place($0,depth+1)};center=(centers.first!+centers.last!)/2}
-            rows=max(rows,depth+1)
-            slots.append(Slot(job:byID[id]!,rect:NSRect(x:center-21,y:158+ballRowPitch*CGFloat(depth),width:42,height:22),parent:parents[id]))
-            return center
-        }
-        for root in ids where parents[root]==nil{_=place(root,0)}
-        nextBallExpiry=eligible.map{$0.updated+ballLifetime}.min() ?? .infinity
-        toolTip=slots.sorted{$0.rect.minY<$1.rect.minY}.map{jobLabel($0.job)}.joined(separator:"\n")
-        updatePanelRows(rows);needsDisplay=true
-    }
-    func touchBall(_ id:Int){touches[String(id)]=Date().timeIntervalSince1970;defaults.set(touches,forKey:"deskTouches")}
     @objc func assignGroup(_ item:NSMenuItem){
         guard let id=item.representedObject as? Int,categories.contains(item.title) else{return}
-        labels[String(id)]=item.title;defaults.set(labels,forKey:"deskLabels");touchBall(id);refreshBalls()
+        labels[String(id)]=item.title;defaults.set(labels,forKey:"deskLabels")
     }
-    @objc func assignParent(_ item:NSMenuItem){
-        guard let id=item.representedObject as? Int else{return}
-        if item.tag<0{manualParents.removeValue(forKey:String(id))}
-        else if item.tag==0 || !ancestry(item.tag,parents).contains(id){manualParents[String(id)]=item.tag}
-        defaults.set(manualParents,forKey:"deskParents.v1");touchBall(id);refreshBalls()
+    @objc func openJobFromMenu(_ item:NSMenuItem){
+        guard let j=item.representedObject as? Job else{return}
+        openJob(j)
+    }
+    func openJob(_ j:Job){
+        if j.origin=="trae"{tabOpener.open(j,jobs:familyPool.filter{$0.origin=="trae"})}
+        else{showTask(j)}
     }
     func labelMenu(_ j:Job)->NSMenu{
-        let m=NSMenu();m.addItem(withTitle:"小黑球 #"+String(j.number)+" · "+j.label,action:nil,keyEquivalent:"")
+        let m=NSMenu()
+        let open=m.addItem(withTitle:["trae","desktop","cloud"].contains(j.origin) ? "打开会话":"查看任务",action:#selector(openJobFromMenu(_:)),keyEquivalent:"")
+        open.target=self;open.representedObject=j;m.addItem(.separator())
         for name in categories{
             let item=m.addItem(withTitle:name,action:#selector(assignGroup(_:)),keyEquivalent:"")
             item.target=self;item.representedObject=j.number;item.state=name==group(j) ? .on:.off
         }
-        let parentMenu=ParentChoices();parentMenu.childID=j.number;parentMenu.delegate=self
-        m.addItem(.separator());m.setSubmenu(parentMenu,for:m.addItem(withTitle:"所属主任务",action:nil,keyEquivalent:""))
         if j.status=="busy"{m.addItem(.separator());let armed=watch.armed[String(j.number)] != nil
             let w=m.addItem(withTitle:armed ? "取消盯这轮":"这轮好了叫我",action:#selector(toggleWatch(_:)),keyEquivalent:"")
             w.target=self;w.representedObject=j;w.state=armed ? .on:.off
         };return m
     }
-    func menuNeedsUpdate(_ menu:NSMenu){
-        guard let parentMenu=menu as? ParentChoices else{return};let id=parentMenu.childID
-        parentMenu.removeAllItems()
-        func choice(_ title:String,_ tag:Int,_ checked:Bool){
-            let item=parentMenu.addItem(withTitle:title,action:#selector(assignParent(_:)),keyEquivalent:"")
-            item.target=self;item.tag=tag;item.representedObject=id;item.state=checked ? .on:.off
-        }
-        choice("跟随任务来源",-1,manualParents[String(id)]==nil)
-        choice("作为独立任务",0,manualParents[String(id)]==0)
-        parentMenu.addItem(.separator())
-        for candidate in jobs where !ancestry(candidate.number,parents).contains(id){
-            choice("#\(candidate.number)  \(candidate.label)",candidate.number,parents[id]==candidate.number)
-        }
-    }
     let ball=Bundle.main.url(forResource:"taskball",withExtension:"png",subdirectory:"Hei").flatMap{NSImage(contentsOf:$0)}
     let stateURL=FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/DutyCat/desk.json")
     var feed:Process?; var nextFeedCheck = -1.0
     func ensureFeed(){
-        guard tick>=nextFeedCheck else{return};nextFeedCheck=tick+3
-        guard feed?.isRunning != true,let url=Bundle.main.url(forResource:"pet_renderer_feed",withExtension:"py") else{return}
+        guard !mutedSources.contains("trae"), tick>=nextFeedCheck else{return};nextFeedCheck=tick+3
+        let logs=FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Trae CN/logs")
+        guard feed?.isRunning != true,FileManager.default.fileExists(atPath:logs.path),
+              let url=Bundle.main.url(forResource:"pet_renderer_feed",withExtension:"py") else{return}
         let child=Process();child.executableURL=URL(fileURLWithPath:"/usr/bin/python3");child.arguments=[url.path]
         child.standardOutput=FileHandle.nullDevice;child.standardError=FileHandle.standardError
         if (try? child.run()) != nil {feed=child}
     }
+    var observedEnds:[Int:Double]=[:]
     var lastDate:Date?;var jobs:[Job]=[]; var lastPoll = -5.0
     func updateDesk(){ensureFeed();guard tick-lastPoll>=0.20 else{return};lastPoll=tick
-        if Date().timeIntervalSince1970>=nextBallExpiry{refreshBalls()}
         defer{runTrip()}
-        if !validDesk && !FileManager.default.fileExists(atPath:stateURL.path) && feed?.isRunning==true{validDesk=true}
-        guard let d=(try? stateURL.resourceValues(forKeys:[.contentModificationDateKey]))?.contentModificationDate,d != lastDate,let bytes=try? Data(contentsOf:stateURL),let map=try? JSONDecoder().decode([String:Job].self,from:bytes) else{return};lastDate=d
-        validDesk=true
-        let previouslyBusy=Set(jobs.filter{$0.status=="busy"}.map{$0.number})
-        let seen=defaults.double(forKey:"deskSeen");familyPool=Array(map.values);jobs=familyPool.filter{$0.status=="busy" || $0.updated>seen}.sorted{$0.updated>$1.updated}
-        let finished=jobs.filter{$0.status=="done" && previouslyBusy.contains($0.number)}.count
-        pendingEnds+=finished;sendJobs()
-        if !watch.armed.isEmpty{checkWatches(Array(map.values))}
-        refreshBalls()
-    }
-    func jobLabel(_ j:Job)->String{"小黑球 #\(j.number)  \(j.label) · \(j.status=="busy" ? "打工中":(j.status=="done" ? "本轮结束 ✓":"已停止"))"}
-    func paintDesk(){
-        for child in slots{
-            guard let up=child.parent,let r=slots.first(where:{$0.job.number==up})?.rect else{continue}
-            let path=NSBezierPath(),mid=(r.maxY+child.rect.minY)/2
-            path.move(to:p(r.midX,r.maxY));path.line(to:p(r.midX,mid));path.line(to:p(child.rect.midX,mid));path.line(to:p(child.rect.midX,child.rect.minY))
-            col(0x927e66).setStroke();path.lineWidth=1.2;path.stroke()
+        if !FileManager.default.fileExists(atPath:stateURL.path) {
+            if !validDesk || lastDate != nil {lastDate=nil;localJobs=[];mergeJobs()}
+            return
         }
-        for slot in slots{let j=slot.job,x=slot.rect.minX,y=slot.rect.minY
-            let b=NSBezierPath(roundedRect:slot.rect,xRadius:9,yRadius:9);col(j.status=="busy" ? 0xFAE7BE:0xCEEFDC).setFill();b.fill()
-            let busy=j.status=="busy"
-            NSGraphicsContext.saveGraphicsState()
-            let tr=NSAffineTransform();tr.translateX(by:x+10,yBy:y+11);if busy{tr.rotate(byDegrees:15*sin(tick*5+Double(j.number)))};tr.concat()
-            ball?.draw(in:NSRect(x:-9,y:-8,width:18,height:16),from:.zero,operation:.sourceOver,fraction:1,respectFlipped:true,hints:nil);NSGraphicsContext.restoreGraphicsState()
-            (group(j) as NSString).draw(at:p(x+19,y+4),withAttributes:[.font:NSFont.systemFont(ofSize:10,weight:.semibold),.foregroundColor:ink])}
+        guard let d=(try? stateURL.resourceValues(forKeys:[.contentModificationDateKey]))?.contentModificationDate,d != lastDate,let bytes=try? Data(contentsOf:stateURL),let map=try? JSONDecoder().decode([String:Job].self,from:bytes) else{return}
+        lastDate=d;localJobs=Array(map.values);mergeJobs()
     }
-    @objc func clearDesk(){defaults.set(Date().timeIntervalSince1970,forKey:"deskSeen");lastDate=nil;needsDisplay=true}
+    var localJobs:[Job]=[]
+    let launched=Date().timeIntervalSince1970
+    func mergeJobs(){
+        validDesk=true
+        let live=codex.jobs
+        let desktop=Set(live.filter{$0.origin=="desktop"}.compactMap{$0.sessionID})
+        // The same turn may also arrive from an existing Codex hook.
+        familyPool=localJobs.filter{!mutedSources.contains($0.origin) && !($0.origin=="codex" && desktop.contains($0.sessionID ?? ""))}+live
+        let seen=defaults.double(forKey:"deskSeen")
+        jobs=familyPool.filter{j in
+            if j.status=="busy" {return true}
+            if (j.origin=="desktop" || j.origin=="cloud") && j.updated<launched {return false}
+            return j.updated>seen
+        }.sorted{$0.updated>$1.updated}
+        var finished=0
+        for j in jobs {
+            guard let end=j.endedAt, end>launched, end>(observedEnds[j.number] ?? 0) else{continue}
+            observedEnds[j.number]=end
+            if j.endStatus=="done"{finished+=1}
+        }
+        if ProcessInfo.processInfo.environment["DUTYCAT_VERIFY"]=="1" {
+            NSLog("Codex desktop %@, cloud %@",codex.status("desktop"),codex.status("cloud"))
+        }
+        pendingEnds+=finished;sendJobs()
+        if !watch.armed.isEmpty{checkWatches(familyPool)}
+    }
+    func jobLabel(_ j:Job)->String{
+        let state = j.status=="busy" ? "打工中" : (j.status=="done" ? "本轮结束 ✓" : "已停止")
+        let label = j.label==j.sourceName ? "" : "  "+j.label
+        return "\(j.sourceName) #\(j.shortID)"+label+" · "+state
+    }
+    @objc func clearDesk(){defaults.set(Date().timeIntervalSince1970,forKey:"deskSeen");mergeJobs()}
+    @objc func toggleSource(_ item:NSMenuItem){
+        guard let key=item.representedObject as? String else{return}
+        if mutedSources.contains(key){mutedSources.remove(key)}
+        else{mutedSources.insert(key)}
+        defaults.set(mutedSources.sorted(),forKey:"deskMutedSources")
+        if key=="desktop" || key=="cloud"{codex.start(muted:mutedSources)}
+        if key=="trae" {
+            if mutedSources.contains(key),let reader=feed,reader.isRunning{reader.terminate()}
+            nextFeedCheck = -1
+        }
+        mergeJobs()
+    }
     func menuExtras(_ m:NSMenu){
+        let sources=NSMenu()
+        for (key,name) in Cat.sources {
+            let automatic=key=="desktop" || key=="cloud"
+            let title=automatic ? name+" · "+(mutedSources.contains(key) ? "已关闭":codex.status(key)) : name
+            let item=sources.addItem(withTitle:title,action:#selector(toggleSource(_:)),keyEquivalent:"")
+            item.representedObject=key;item.target=self;item.state=mutedSources.contains(key) ? .off:.on
+        }
+        sources.addItem(.separator())
+        sources.addItem(withTitle:"Codex 桌面和云端自动连接 · 其他工具可用事件接入",action:nil,keyEquivalent:"")
+        m.setSubmenu(sources,for:m.addItem(withTitle:"任务来源",action:nil,keyEquivalent:""))
         music.addMenu(to:m);m.addItem(.separator())
         let sm=NSMenu();for j in jobs{let it=sm.addItem(withTitle:"["+group(j)+"] "+jobLabel(j),action:nil,keyEquivalent:"");sm.setSubmenu(labelMenu(j),for:it);if let icon=ball?.copy() as? NSImage{icon.size=NSSize(width:19,height:17);it.image=icon}}
-        if !jobs.isEmpty{sm.addItem(.separator());sm.addItem(withTitle:"收起已结束的标记",action:#selector(clearDesk),keyEquivalent:"").target=self}
-        else{sm.addItem(withTitle:"等待下一条本地会话事件",action:nil,keyEquivalent:"")}
-        m.setSubmenu(sm,for:m.addItem(withTitle:"小黑球任务簿（\(jobs.count)）",action:nil,keyEquivalent:""));m.addItem(.separator())
+        if !jobs.isEmpty{sm.addItem(.separator());sm.addItem(withTitle:"收起已结束的任务",action:#selector(clearDesk),keyEquivalent:"").target=self}
+        else{sm.addItem(withTitle:"等待下一项任务",action:nil,keyEquivalent:"")}
+        m.setSubmenu(sm,for:m.addItem(withTitle:"任务簿（\(jobs.count)）",action:nil,keyEquivalent:""));m.addItem(.separator())
     }
 
     var tracking:NSTrackingArea?,tappedAt = -10.0,streak=0
@@ -333,22 +431,54 @@ final class Cat:NSView,WKNavigationDelegate,NSMenuDelegate{
     override func mouseEntered(with event:NSEvent){mouseMoved(with:event)}
     override func mouseMoved(with event:NSEvent){input("hover", max(-1,min(1,(convert(event.locationInWindow,from:nil).x-catAnchor.x)/(72*catScale))))}
     override func mouseExited(with event:NSEvent){input("exit")}
-    override func draw(_ dirty:NSRect){paintDesk()}
-    override func mouseDown(with e:NSEvent){pressedJob=clickedBall(convert(e.locationInWindow,from:nil));anchor=NSEvent.mouseLocation;origin=window!.frame.origin;drag=false}
-    override func mouseDragged(with e:NSEvent){let q=NSEvent.mouseLocation;let x=q.x-anchor.x,y=q.y-anchor.y;if !drag && hypot(x,y)>3{drag=true;input("carry")};if drag{window?.setFrameOrigin(p(origin.x+x,origin.y+y))}}
-    override func mouseUp(with e:NSEvent){if drag{drag=false;let f=window!.frame;if f.height != baseHeight{flatTop=f.maxY};defaults.set(NSStringFromPoint(p(f.minX+shelfMargin,f.maxY-baseHeight)),forKey:"location");input("land");return}
-        let point=convert(e.locationInWindow,from:nil)
-        if point.y>=158{
-            if let j=pressedJob{
-                touchBall(j.number);refreshBalls()
-                tabOpener.open(j,jobs:familyPool)
-            };return
+    // While the cat is gone most visible pixels are buttons. Wait for mouse-up
+    // before activating one so a drag cannot recall the cat or open a window.
+    private var pressedAway=false
+    private weak var tripButton:NSButton?
+    override func draw(_ dirty:NSRect){
+        if away {
+            // Fully transparent pixels on a borderless panel pass clicks through.
+            NSColor(white:0,alpha:0.01).setFill();surface.frame.fill()
         }
+    }
+    override func hitTest(_ point:NSPoint)->NSView?{
+        let hit=super.hitTest(point)
+        if away,hit != nil,NSApp.currentEvent?.type == .leftMouseDown{return self}
+        return hit
+    }
+    override func acceptsFirstMouse(for event:NSEvent?)->Bool{away || super.acceptsFirstMouse(for:event)}
+    override func mouseDown(with e:NSEvent){
+        anchor=window!.convertPoint(toScreen:e.locationInWindow);origin=window!.frame.origin;drag=false
+        pressedAway=away
+        if pressedAway {
+            tripButton=super.hitTest(superview!.convert(e.locationInWindow,from:nil)) as? NSButton
+        }
+    }
+    override func mouseDragged(with e:NSEvent){
+        let q=window!.convertPoint(toScreen:e.locationInWindow),x=q.x-anchor.x,y=q.y-anchor.y
+        if !drag && hypot(x,y)>3{drag=true;if !pressedAway{input("carry")}}
+        if drag{window?.setFrameOrigin(p(origin.x+x,origin.y+y))}
+    }
+    override func mouseUp(with e:NSEvent){
+        defer{tripButton=nil;pressedAway=false;drag=false}
+        if drag{
+            let f=window!.frame
+            defaults.set(NSStringFromPoint(p(f.minX+shelfMargin,f.minY)),forKey:"location")
+            if !pressedAway{input("land")}
+            return
+        }
+        if pressedAway{
+            if away,let b=tripButton,!b.isHidden,b.bounds.contains(b.convert(e.locationInWindow,from:nil)){
+                b.performClick(nil)
+            }
+            return
+        }
+        guard !away else{return}
+        let point=convert(e.locationInWindow,from:nil)
         guard surface.frame.contains(point) else{return}
         trip.reset();showTrip();runTrip()
         streak=tick-tappedAt<1.25 ? streak%3+1:1;tappedAt=tick;input(streak==3 ? "play":streak==2 ? "sideeye":"smile")}
     override func rightMouseDown(with e:NSEvent){
-        if let j=clickedBall(convert(e.locationInWindow,from:nil)){NSMenu.popUpContextMenu(labelMenu(j),with:e,for:self);return}
         let m=NSMenu();updateDesk();menuExtras(m);let item=m.addItem(withTitle:"登录时让小黑上班",action:#selector(toggleLogin),keyEquivalent:"");item.target=self;item.state=FileManager.default.fileExists(atPath:loginFile.path) ? .on:.off
         m.addItem(.separator());m.addItem(withTitle:"让小黑下班",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"").target=app;NSMenu.popUpContextMenu(m,with:e,for:self)}
     @objc func toggleLogin(){do{let fm=FileManager.default;if fm.fileExists(atPath:loginFile.path){try fm.removeItem(at:loginFile)}else{
@@ -502,13 +632,13 @@ final class TabOpener{
         };return result
     }
 }
-let panel=NSPanel(contentRect:NSRect(x:0,y:0,width:wrap+shelfMargin,height:184),styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
+let panel=NSPanel(contentRect:NSRect(x:0,y:0,width:wrap+shelfMargin,height:baseHeight),styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
 app.setActivationPolicy(.accessory);panel.backgroundColor = .clear;panel.isOpaque=false;panel.hasShadow=false;panel.level = .floating;panel.hidesOnDeactivate=false;panel.collectionBehavior=[.canJoinAllSpaces,.fullScreenAuxiliary,.ignoresCycle]
-let cat=Cat(frame:NSRect(x:0,y:0,width:wrap+shelfMargin,height:184));panel.contentView=cat;cat.setBoundsOrigin(p(-shelfMargin,0));cat.mount()
+let cat=Cat(frame:NSRect(x:0,y:0,width:wrap+shelfMargin,height:baseHeight));panel.contentView=cat;cat.setBoundsOrigin(p(-shelfMargin,0));cat.mount()
 let f=NSScreen.main?.visibleFrame ?? NSRect(x:0,y:0,width:1000,height:700)
 var whereTo=p(f.maxX-wrap-shelfMargin-18,f.minY+12)
-if let val=defaults.string(forKey:"location"){let old=NSPointFromString(val);if let screen=NSScreen.screens.first(where:{$0.visibleFrame.contains(p(old.x+74,old.y+61))}){let frame=screen.visibleFrame;whereTo=p(max(frame.minX,min(old.x-shelfMargin,frame.maxX-wrap-shelfMargin)),old.y)}}
+if let val=defaults.string(forKey:"location"){let old=NSPointFromString(val);if let screen=NSScreen.screens.first(where:{$0.visibleFrame.contains(p(old.x+74,old.y+61))}){let frame=screen.visibleFrame;whereTo=p(max(frame.minX,min(old.x-shelfMargin,frame.maxX-wrap-shelfMargin)),max(frame.minY,min(old.y,frame.maxY-baseHeight)))}}
 panel.setFrameOrigin(whereTo);panel.orderFrontRegardless()
 let start=ProcessInfo.processInfo.systemUptime
-let timer=Timer(timeInterval:0.05,repeats:true){_ in cat.tick=ProcessInfo.processInfo.systemUptime-start;cat.updateDesk();let age=cat.tick-cat.postedAt;if age<0.65{cat.pack.bounce=min(1,age/0.5);cat.pack.needsDisplay=true};cat.setNeedsDisplay(NSRect(x:0,y:157,width:wrap,height:max(27,cat.bounds.height-157)))}
+let timer=Timer(timeInterval:0.05,repeats:true){_ in cat.tick=ProcessInfo.processInfo.systemUptime-start;cat.updateDesk();let age=cat.tick-cat.postedAt;if age<0.65{cat.pack.bounce=min(1,age/0.5);cat.pack.needsDisplay=true}}
 timer.tolerance=0.012;RunLoop.main.add(timer,forMode:.common);app.run()
