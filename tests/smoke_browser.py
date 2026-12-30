@@ -65,18 +65,19 @@ def check(base, env):
             syncTasks([39],0);advance(.85);
             return tucked && back && Math.abs(s.rig.turn)<.01 && s.rig.loaf<.01 && s.rig.work>.95;
         }""")
-        # Headphones stay on while the two wide-eyed accents lean in opposite directions.
+        # Both turns and the loop seam keep the eyes closed until a job interrupts.
         assert page.evaluate("""() => {
             reset();s.auto=false;s.woke=-4;keepAwake();s.antic='home';advance(.8);
-            playTrick('back');advance(1.13);
-            const listening=()=>s.rig.phones>.95 && s.rig.squint<.1;
-            const left=listening() && s.rig.faceAngle<-.3;
-            advance(.57);
-            const closed=s.rig.squint>.9;
-            advance(1.03);
-            const right=listening() && s.rig.faceAngle>.3;
+            playTrick('back');advance(.55);
+            let left=false,right=false;
+            for(let frame=0;frame<=cycles.back*60;frame++){
+                if(s.rig.phones<.95 || s.rig.squint<.99)return false;
+                left ||= s.rig.faceAngle<-.3;
+                right ||= s.rig.faceAngle>.3;
+                advance(1/60);
+            }
             syncTasks([38],0);advance(.8);
-            return left && closed && right && s.rig.phones<.01 && s.rig.work>.95;
+            return left && right && s.rig.phones<.01 && s.rig.squint<.01 && s.rig.work>.95;
         }""")
         # A manually triggered trick must not drop the real job or its completion.
         assert page.evaluate("""() => {

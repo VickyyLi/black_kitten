@@ -22,11 +22,11 @@ function perform(a,key,time){
   // Two unhurried weight shifts per phrase, with a smaller nod on each offbeat.
   const phase=2*pi*(t-.23)/cycles.back;
   const sway=sin(phase),nod=sin(2*phase-.65);
-  const open=beat(.79,.98,1.24,1.45)+beat(2.39,2.58,2.84,3.05);
-  a.phones=1;a.squint=1-open;
+  const nodPause=beat(.79,.98,1.24,1.45)+beat(2.39,2.58,2.84,3.05);
+  a.phones=1;a.squint=1;
   a.faceAngle=-.34*sway;
   a.faceX=-12*sin(phase-.20);a.faceY=-3+5*nod;
-  a.nod=(.13-.22*sin(2*phase-1.08))*(1-open);
+  a.nod=(.13-.22*sin(2*phase-1.08))*(1-nodPause);
   a.beatHop=11*Math.max(0,-sin(2*phase-.96))**2;
   a.tailSide=.79*cos(phase-.53);a.gaze=-.64*sway;a.gazeY=-.24;
   a.ear=.25*nod;
