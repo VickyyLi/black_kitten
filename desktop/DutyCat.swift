@@ -24,7 +24,7 @@ final class PetSurface:WKWebView{
     override var acceptsFirstResponder:Bool{false}
 }
 final class ParentChoices:NSMenu{var childID=0}
-final class Cat:NSView,WKNavigationDelegate,NSMenuDelegate{
+final class Cat:NSView,WKNavigationDelegate,NSMenuDelegate,NSMenuItemValidation{
     override var isFlipped:Bool{true}
     override var acceptsFirstResponder:Bool{false}
     var tick=0.0, drag=false
@@ -50,6 +50,8 @@ final class Cat:NSView,WKNavigationDelegate,NSMenuDelegate{
     private var outing:(place:Place,due:Double)?
     private lazy var travelPermission = CLLocationManager()
     private var away:Bool { trip.away || outing != nil }
+    private var deskIsIdle:Bool { validDesk && !jobs.contains{$0.status=="busy"} }
+    private var canStartOuting:Bool { deskIsIdle && !sleeping && !away }
     func interactionMenu()->NSMenu{
         let menu=NSMenu()
         for (name,key) in [("摸摸头","smile"),("伸个懒腰","stretch"),("扑叶子","leaf"),("捂脸偷看","peek"),("抱尾打滚","roll"),("翻身窝好","flop"),("戴耳机","back"),("趴着打盹","nap")] {
@@ -63,8 +65,9 @@ final class Cat:NSView,WKNavigationDelegate,NSMenuDelegate{
         if away {recall()}
         surface.evaluateJavaScript("pet.trick('\(key)')")
     }
-    @objc func toggleTrip(){
-        if away{recall();return}
+    @objc func startOuting(){
+        readDeskJobs()
+        guard canStartOuting else{return}
         if mail.archiveProblem || mail.unreadCount>=3 {openBag();return}
         guard let place=mail.outingPlace() else{
             let a=NSAlert();a.messageText="暂无可选的旅行地点"
@@ -86,7 +89,7 @@ final class Cat:NSView,WKNavigationDelegate,NSMenuDelegate{
         wasAway=away
     }
     func runTrip(){
-        guard !sleeping else{return}
+        guard !sleeping,deskIsIdle else{return}
         if let route=outing {
             let left=Int(ceil(route.due-tick))
             if left>0 {
@@ -103,10 +106,7 @@ final class Cat:NSView,WKNavigationDelegate,NSMenuDelegate{
             }
             input("recall")
         }
-        guard validDesk else{return}
-        let busy=jobs.contains{$0.status=="busy"}
-        if busy{mail.cancelScout()}
-        switch trip.step(tick,busy:busy,count:mail.unreadCount,route:mail.nextStop){
+        switch trip.step(tick,count:mail.unreadCount,route:mail.nextStop){
         case .findRoute:mail.scout()
         case .departed(let band):mail.departed(band)
         case .returned(let place):if let place=place{mail.arrived(place)}
@@ -132,7 +132,12 @@ final class Cat:NSView,WKNavigationDelegate,NSMenuDelegate{
     @objc func snooze(){sleeping=true;trip.pause(ProcessInfo.processInfo.systemUptime-start);mail.cancelScout();music.sleep();if ready{surface.evaluateJavaScript("pet.suspendEars(true)")}}
     @objc func shelfClockChanged(){mail.syncShelfClock()}
     @objc func resumeDesk(){tick=ProcessInfo.processInfo.systemUptime-start;trip.resume(tick);sleeping=false;mail.syncShelfClock();sentEarDeparture=nil;music.wake();if ready{surface.evaluateJavaScript("pet.suspendEars(false)")};lastPoll = -5;lastDate=nil;updateDesk()}
-    @objc func recall(){outing=nil;mail.cancelScout();trip.reset();showTrip();runTrip();input("recall")}
+    private func stopTravel(){
+        outing=nil;mail.cancelScout();trip.reset()
+        if wasAway{showTrip()}
+        syncEarWindow()
+    }
+    @objc func recall(){guard away else{return};stopTravel();runTrip();input("recall")}
     @objc func openBag(){openMail(pack,history:false)}
     @objc func openChest(){openMail(chest,history:true)}
     func openMail(_ anchor:NSButton,history:Bool){
@@ -410,12 +415,19 @@ final class Cat:NSView,WKNavigationDelegate,NSMenuDelegate{
     var lastDate:Date?;var jobs:[Job]=[]; var lastPoll = -5.0
     func updateDesk(){ensureFeed();guard tick-lastPoll>=0.20 else{return};lastPoll=tick
         if Date().timeIntervalSince1970>=nextBallExpiry{refreshBalls()}
-        defer{runTrip()}
+        readDeskJobs();runTrip()
+    }
+    private func readDeskJobs(){
         if !FileManager.default.fileExists(atPath:stateURL.path) {
             if !validDesk || lastDate != nil {lastDate=nil;localJobs=[];mergeJobs()}
             return
         }
-        guard let d=(try? stateURL.resourceValues(forKeys:[.contentModificationDateKey]))?.contentModificationDate,d != lastDate,let bytes=try? Data(contentsOf:stateURL),let map=try? JSONDecoder().decode([String:Job].self,from:bytes) else{return}
+        // The event writer replaces this file; URL resource values can still describe the old file.
+        let date=(try? FileManager.default.attributesOfItem(atPath:stateURL.path))?[.modificationDate] as? Date
+        if validDesk,let date=date,date==lastDate{return}
+        guard let d=date,let bytes=try? Data(contentsOf:stateURL),let map=try? JSONDecoder().decode([String:Job].self,from:bytes) else{
+            validDesk=false;stopTravel();return
+        }
         lastDate=d;localJobs=Array(map.values);mergeJobs()
     }
     var localJobs:[Job]=[]
@@ -432,6 +444,7 @@ final class Cat:NSView,WKNavigationDelegate,NSMenuDelegate{
             if (j.origin=="desktop" || j.origin=="cloud") && j.updated<launched {return false}
             return j.updated>seen
         }.sorted{$0.updated>$1.updated}
+        if !deskIsIdle{stopTravel()}
         var finished=0
         for j in jobs {
             guard let end=j.endedAt, end>launched, end>(observedEnds[j.number] ?? 0) else{continue}
@@ -487,9 +500,14 @@ final class Cat:NSView,WKNavigationDelegate,NSMenuDelegate{
         NotificationCenter.default.addObserver(self,selector:#selector(askForTravelLocation),name:NSApplication.didBecomeActiveNotification,object:NSApp)
         NSApp.activate()
     }
+    func validateMenuItem(_ item:NSMenuItem)->Bool{
+        if item.action == #selector(startOuting){return canStartOuting}
+        if item.action == #selector(recall){return away}
+        return true
+    }
     func menuExtras(_ m:NSMenu){
         m.addItem(withTitle:"工作台",action:#selector(openStudio),keyEquivalent:"").target=self
-        m.addItem(withTitle:away ? "召回":"出游",action:#selector(toggleTrip),keyEquivalent:"").target=self
+        m.addItem(withTitle:away ? "召回":"出游",action:away ? #selector(recall):#selector(startOuting),keyEquivalent:"").target=self
         if travelPermission.authorizationStatus == .notDetermined{
             m.addItem(withTitle:"允许自动旅行使用城市定位…",action:#selector(enableTravelLocation),keyEquivalent:"").target=self
         }

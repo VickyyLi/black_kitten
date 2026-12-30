@@ -31,8 +31,12 @@ function frame(now){
  if(previousTime)advance(Math.min((now-previousTime)/1000,.08));previousTime=now;
  drawPet(canvas);
  const listening=s.rig.phones>.7;
- const ear=listening&&!s.earSuspended&&!s.drag&&s.end===null&&!s.earAway?s.earSession:null;
- if(ear)headphonesVisible();
+ let ear=null;
+ if(listening&&!s.earSuspended&&!s.drag&&s.end===null&&!s.earAway){
+  ear=s.earSession;
+  if(ear)headphonesVisible();
+  else if(s.trick?.key==='back')ear={scene:s.active.length?'break':'idle',id:'manual:'+s.trick.at};
+ }
  const key=ear?songPage+':'+ear.id:'off';
  if(key!==songScene){songScene=key;window.webkit?.messageHandlers?.headphoneSong?.postMessage({scene:ear?.scene||'off',round:key})}
  pocket.frame(now/1000,canvas,listening,!!s.hover,!!s.drag||actor.dataset.away==='true'||s.end!==null);

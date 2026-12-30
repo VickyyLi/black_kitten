@@ -10,7 +10,8 @@ struct EarTrack:Codable,Equatable {
             .components(separatedBy:CharacterSet.alphanumerics.inverted).joined()
     }
     var artistKey:String { Self.normalized(artist) }
-    var recording:String { Self.normalized(name)+"|"+artistKey }
+    static func recording(name:String,artist:String)->String { normalized(name)+"|"+normalized(artist) }
+    var recording:String { Self.recording(name:name,artist:artist) }
 }
 struct EarSource:Decodable {
     let style,category,mood:String
@@ -29,8 +30,9 @@ struct EarTaste:Codable {
         SungLanguage.allowed(evidence[s.id]?.language) && !ids.contains(s.id) && !recordings.contains(s.recording)
     }
     mutating func use(_ f:NetEaseFavorites,at now:Date){
-        readAt=now;sourceUpdated=f.updated;ids=Set(f.songs.map(\.id));recordings=Set(f.songs.map(\.recording))
-        seeds.removeAll{!ids.contains($0)};dailySeeds.removeAll{!ids.contains($0)};similar=similar.filter{seeds.contains($0.key)}
+        readAt=now;sourceUpdated=f.updated
+        recordings=ids.isSubset(of:f.ids) ? recordings.union(f.recordings):f.recordings
+        ids=f.ids
     }
     mutating func rotateSeeds(){
         cycle.removeAll{!seeds.contains($0)};dailySeeds=[]
@@ -41,7 +43,21 @@ struct EarTaste:Codable {
         }
     }
 }
-struct EarPool {let taste:EarTaste?,offline:[EarTrack],sources:[EarSource]}
+enum MusicLibraryNote:Error { case unavailable,noRecommendations }
+struct EarPool {
+    typealias Candidate=(song:EarTrack,seed:Int,exploration:Bool)
+    let taste:EarTaste?,offline:[EarTrack],sources:[EarSource]
+    var candidates:[Candidate]{
+        guard let taste=taste else{return []}
+        let related=taste.seeds.flatMap{seed in (taste.similar[seed] ?? []).map{(song:$0,seed:seed,exploration:false)}}
+        let artists=Dictionary(related.map{($0.song.artistKey,$0.seed)},uniquingKeysWith:{first,_ in first})
+        var picks=related
+        for track in taste.discovery.tracks+offline where !track.artistKey.isEmpty{
+            if let seed=artists[track.artistKey]{picks.append((track,seed,true))}
+        }
+        return picks.filter{taste.permits($0.song)}
+    }
+}
 
 enum SungLanguage {
     static func allowed(_ code:String?)->Bool {
@@ -98,7 +114,7 @@ struct EarDiary:Codable {
     struct Seen:Codable {let id:Int,key:String,artist:String,at:Date;var seed:Int?}
     private(set) var card:Ticket?,likes=[Int:EarTrack](),recent=[Seen](),exposure=[String:Int]()
     private(set) var slots=[Bool]() // an actual new card, not a rendering, consumes a slot
-    private var batchSeed:Int?,heldRound:String?
+    private var batchSeed:Int?
     static func dayKey(_ date:Date)->Int{
         let p=Calendar.autoupdatingCurrent.dateComponents([.year,.month,.day],from:date)
         return ((p.year ?? 0)*100+(p.month ?? 0))*100+(p.day ?? 0)
@@ -117,14 +133,15 @@ struct EarDiary:Codable {
         if let key=likedID(track){likes.removeValue(forKey:key)}else{likes[id]=track}
         touch(id:id,at:now,opened:false,in:nil)
     }
-    mutating func present<R:RandomNumberGenerator>(round:String?,scene:String,at now:Date,pool:EarPool,using rng:inout R)->EarTrack?{
+    mutating func present<R:RandomNumberGenerator>(round:String?,scene:String,at now:Date,pool:EarPool,using rng:inout R)throws(MusicLibraryNote)->EarTrack?{
         guard let taste=pool.taste else{return nil}
         if let c=card{
-            if !taste.permits(c.track){card=nil;heldRound=round;return nil}
-            if c.pinned(now){return c.track}
-            if let r=round,(c.openedIn==r || (c.openedIn==nil && c.isFresh(now))){return c.track}
+            if !taste.permits(c.track){card=nil}
+            else if c.pinned(now){return c.track}
+            else if let r=round,(c.openedIn==r || (c.openedIn==nil && c.isFresh(now))),
+                    let seed=recent.last(where:{$0.id==c.track.id})?.seed,taste.seeds.contains(seed){return c.track}
         }
-        guard let round=round,heldRound != round else{return nil}
+        guard let round=round else{return nil}
         let cal=Calendar.autoupdatingCurrent,today=cal.startOfDay(for:now)
         let yesterday=cal.date(byAdding:.day,value:-1,to:today)!,week=cal.date(byAdding:.day,value:-7,to:today)!
         let history=recent.filter{$0.at>=week},blocked=history.filter{$0.at>=yesterday}
@@ -133,29 +150,22 @@ struct EarDiary:Codable {
         let visited=Set(history.map(\.key))
         if slots.isEmpty{slots=[false,false,true].shuffled(using:&rng);batchSeed=nil}
         let explore=slots.last!
-        typealias Pick=(song:EarTrack,seed:Int?)
-        var available:[Pick]=[]
-        if explore{
-            available=(taste.discovery.tracks+pool.offline).map{($0,nil)}
-        }else{
-            for seed in taste.seeds where seed != batchSeed{
-                for s in taste.similar[seed] ?? []{available.append((s,seed))}
-            }
-        }
-        available=available.filter{taste.permits($0.song) && !ids.contains($0.song.id) && !titles.contains($0.song.recording) && likedID($0.song)==nil}
-        func prefer(_ test:(EarTrack)->Bool){let filtered=available.filter{test($0.song)};if !filtered.isEmpty{available=filtered}}
-        prefer{!visited.contains($0.recording)}
+        var available=pool.candidates.filter{!ids.contains($0.song.id) && !titles.contains($0.song.recording) && likedID($0.song)==nil}
+        func prefer(_ test:(EarPool.Candidate)->Bool){let filtered=available.filter(test);if !filtered.isEmpty{available=filtered}}
+        prefer{$0.exploration==explore}
+        if !explore{prefer{$0.seed != batchSeed}}
+        prefer{!visited.contains($0.song.recording)}
         let artists=Set(history.suffix(explore ? 12:3).map(\.artist))
-        prefer{!artists.contains($0.artistKey)}
+        prefer{!artists.contains($0.song.artistKey)}
         if explore {
             let routes=Set(available.flatMap{$0.song.styles}),least=routes.map{exposure[$0,default:0]}.min()
-            prefer{$0.styles.contains(where:{exposure[$0,default:0]==least})}
-            let fit=Set(pool.sources.filter{$0.scenes.contains(scene)}.map(\.style));prefer{!fit.isDisjoint(with:$0.styles)}
-            let online=Set(taste.discovery.tracks.map(\.id));prefer{online.contains($0.id)}
-        }else{let likedArtists=Set(likes.values.map(\.artistKey));prefer{likedArtists.contains($0.artistKey)}}
-        guard let picked=available.randomElement(using:&rng) else{return nil}
+            prefer{$0.song.styles.contains(where:{exposure[$0,default:0]==least})}
+            let fit=Set(pool.sources.filter{$0.scenes.contains(scene)}.map(\.style));prefer{!fit.isDisjoint(with:$0.song.styles)}
+            let online=Set(taste.discovery.tracks.map(\.id));prefer{online.contains($0.song.id)}
+        }else{let likedArtists=Set(likes.values.map(\.artistKey));prefer{likedArtists.contains($0.song.artistKey)}}
+        guard let picked=available.randomElement(using:&rng) else{throw .noRecommendations}
         let song=picked.song;slots.removeLast()
-        if let seed=picked.seed{batchSeed=seed}else if let style=song.styles.first{exposure[style,default:0]+=1}
+        if !explore{batchSeed=picked.seed}else if let style=song.styles.first{exposure[style,default:0]+=1}
         card=Ticket(track:song,firstShown:now,day:Self.dayKey(now),issuedIn:round)
         recent=history+[Seen(id:song.id,key:song.recording,artist:song.artistKey,at:now,seed:picked.seed)]
         return song
@@ -278,11 +288,13 @@ enum CloudMusicPage {
     }
 }
 final class DailyRecommendations {
+    static let sampleSize=50
     let sources:[EarSource],offline:[EarTrack]
     private let store:UserDefaults,session:URLSession
     private let key="dutycat.music.neteaseTaste.v1"
     private var taste:EarTaste?,verifiedDay:Int?,task:Task<Void,Never>?
     private(set) var retryAt=Date.distantPast
+    private(set) var note:MusicLibraryNote?
     init(directory:URL,store:UserDefaults){
         func read<T:Decodable>(_ file:String,_ type:T.Type)->T?{
             (try? Data(contentsOf:directory.appendingPathComponent(file))).flatMap{try? JSONDecoder().decode(type,from:$0)}
@@ -294,30 +306,41 @@ final class DailyRecommendations {
         conf.httpAdditionalHeaders=["User-Agent":"Mozilla/5.0","Accept-Language":"zh-CN,zh;q=0.9"]
         session=URLSession(configuration:conf)
     }
-    var pool:EarPool{EarPool(taste:verifiedDay==EarDiary.dayKey(Date()) ? taste:nil,offline:offline,sources:sources)}
-    func recheckSource(){task?.cancel();task=nil;verifiedDay=nil;retryAt = .distantPast}
-    private static func page(_ path:String,query:[URLQueryItem],session:URLSession) async ->String?{
+    var pool:EarPool{EarPool(taste:verifiedDay==EarDiary.dayKey(Date()) && taste?.seeds.isEmpty==false ? taste:nil,offline:offline,sources:sources)}
+    func recheckSource(){task?.cancel();task=nil;verifiedDay=nil;note=nil;retryAt = .distantPast}
+    func retryNote(){if task==nil,note != nil{retryAt = .distantPast;verifiedDay=nil}}
+    func recordSelection(found:Bool,at now:Date){
+        if found{if note == .noRecommendations{note=nil}}
+        else if task==nil{
+            note = .noRecommendations
+            if retryAt<=now{retryAt=now.addingTimeInterval(1800)}
+        }
+    }
+    private static func page(_ path:String,query:[URLQueryItem],session:URLSession) async throws ->String?{
         var url=URLComponents();url.scheme="https";url.host="music.163.com";url.path=path;url.queryItems=query
-        guard let u=url.url,let (data,response)=try? await session.data(from:u),let http=response as? HTTPURLResponse,
-              http.statusCode==200,http.url?.host=="music.163.com",data.count<=2_000_000 else{return nil}
+        guard let u=url.url else{return nil}
+        let (data,response)=try await session.data(from:u)
+        guard let http=response as? HTTPURLResponse,http.url?.host=="music.163.com" else{return nil}
+        if http.statusCode==429 || (500...599).contains(http.statusCode){throw URLError(.resourceUnavailable)}
+        guard http.statusCode==200,data.count<=2_000_000 else{return nil}
         return String(data:data,encoding:.utf8)
     }
     private static func fetch(_ source:EarSource,previous:Int?,session:URLSession) async ->(String,Int,[EarTrack])?{
-        let catalog=await page("/discover/playlist/",query:[.init(name:"order",value:"hot"),.init(name:"cat",value:source.category)],session:session)
+        let catalog=try? await page("/discover/playlist/",query:[.init(name:"order",value:"hot"),.init(name:"cat",value:source.category)],session:session)
         let found=catalog.map{CloudMusicPage.playlists($0,terms:source.terms)} ?? []
         let choices=Array(Set(found+source.playlists)),fresh=choices.filter{$0 != previous}.shuffled()
         for id in (fresh + (previous.flatMap{choices.contains($0) ? [$0]:nil} ?? [])).prefix(2){
-            guard let list=await page("/playlist",query:[.init(name:"id",value:String(id))],session:session) else{continue}
+            guard let list=try? await page("/playlist",query:[.init(name:"id",value:String(id))],session:session) else{continue}
             var songs=[EarTrack]()
             for n in CloudMusicPage.songs(list).shuffled().prefix(4){
-                if let html=await page("/song",query:[.init(name:"id",value:String(n))],session:session),
+                if let html=try? await page("/song",query:[.init(name:"id",value:String(n))],session:session),
                    let record=CloudMusicPage.track(html,id:n,source:source){songs.append(record)}
             }
             if !songs.isEmpty{return (source.style,id,songs)}
         };return nil
     }
     /// nil is a temporary fetch failure; an actual 200 response with no usable original is "und".
-    private static func check(_ ids:[Int],day:Int,cache:inout [Int:EarTaste.Evidence],session:URLSession) async -> Bool {
+    private static func check(_ ids:[Int],day:Int,cache:inout [Int:EarTaste.Evidence],session:URLSession) async -> (complete:Bool,offline:Bool) {
         var seen=Set<Int>(),ok=true
         let need=ids.filter{id in
             guard seen.insert(id).inserted else{return false}
@@ -325,51 +348,64 @@ final class DailyRecommendations {
             return last.language=="und" && last.day != day
         }
         for start in stride(from:0,to:need.count,by:2){
-            if Task.isCancelled{return false}
-            var answered=0
-            await withTaskGroup(of:(Int,String?).self){group in
+            if Task.isCancelled{return (false,true)}
+            var answered=0,offline=false
+            await withTaskGroup(of:(Int,String?,Bool).self){group in
                 for id in need[start..<min(start+2,need.count)]{group.addTask{
                     let q:[URLQueryItem]=[.init(name:"id",value:String(id)),.init(name:"lv",value:"-1"),.init(name:"tv",value:"-1")]
-                    let json=await page("/api/song/lyric",query:q,session:session)
-                    return (id,json.flatMap(SungLanguage.response))
+                    do{
+                        let json=try await page("/api/song/lyric",query:q,session:session)
+                        return (id,json.flatMap(SungLanguage.response),false)
+                    }catch{return (id,nil,true)}
                 }}
-                for await (id,code) in group{
+                for await (id,code,unreachable) in group{
                     if let code=code{cache[id] = .init(language:code,day:day);answered+=1}else{ok=false}
+                    if unreachable{offline=true}
                 }
             }
-            if answered==0{break}
+            if answered==0 && offline{return (false,true)}
         }
-        return ok
+        return (ok,false)
     }
     private static func learn(_ favorites:NetEaseFavorites,day:Int,taste:inout EarTaste,session:URLSession) async -> Bool {
-        var accepted=[Int]()
-        for i in stride(from:0,to:favorites.songs.count,by:2){
-            let ids=favorites.songs[i..<min(i+2,favorites.songs.count)].map(\.id)
-            let ok=await check(ids,day:day,cache:&taste.evidence,session:session)
-            for id in ids {
-                // Don't skip ahead of a temporarily unidentifiable newer song.
-                guard let evidence=taste.evidence[id],evidence.language != "und" || evidence.day==day else{return false}
-                if SungLanguage.allowed(evidence.language){accepted.append(id);if accepted.count==50{break}}
+        var accepted=[Int](),complete=true,offline=false
+        for i in stride(from:0,to:favorites.recent.count,by:2){
+            if Task.isCancelled{return false}
+            let ids=Array(favorites.recent[i..<min(i+2,favorites.recent.count)])
+            if !offline{
+                let checked=await check(ids,day:day,cache:&taste.evidence,session:session)
+                if !checked.complete{complete=false};offline=checked.offline
             }
-            if accepted.count==50{break}
-            if !ok{return false}
+            for id in ids where SungLanguage.allowed(taste.evidence[id]?.language){
+                accepted.append(id);if accepted.count==sampleSize{break}
+            }
+            if accepted.count==sampleSize{break}
         }
-        taste.seeds=accepted;taste.similar=taste.similar.filter{accepted.contains($0.key)}
-        taste.rotateSeeds();taste.day=day;return true
+        if taste.day != day || taste.seeds != accepted{
+            taste.seeds=accepted;taste.similar=taste.similar.filter{accepted.contains($0.key)}
+            taste.rotateSeeds();taste.discovery.day=0;taste.day=day
+        }
+        return complete
     }
     private static func stock(day:Int,taste:inout EarTaste,sources:[EarSource],offline:[EarTrack],session:URLSession) async -> Bool {
         let old=taste.discovery
         var fresh=EarShelf(day:day,tracks:[],lists:old.lists),related=[Int:[EarTrack]](),relatedOK=true
         for seed in taste.dailySeeds{
-            guard !Task.isCancelled,let html=await page("/song",query:[.init(name:"id",value:String(seed))],session:session),
+            guard !Task.isCancelled,let html=try? await page("/song",query:[.init(name:"id",value:String(seed))],session:session),
                   CloudMusicPage.track(html,id:seed) != nil else{relatedOK=false;continue}
-            var list=[EarTrack]()
+            var list=[EarTrack](),incomplete=false
             for id in CloudMusicPage.similar(html) where !taste.ids.contains(id){
                 guard !Task.isCancelled else{return false}
-                if let songPage=await page("/song",query:[.init(name:"id",value:String(id))],session:session),
-                   let song=CloudMusicPage.track(songPage,id:id),!taste.recordings.contains(song.recording){list.append(song)}
+                guard let songPage=try? await page("/song",query:[.init(name:"id",value:String(id))],session:session),
+                      let song=CloudMusicPage.track(songPage,id:id) else{incomplete=true;continue}
+                if !taste.recordings.contains(song.recording){list.append(song)}
             }
-            related[seed]=list
+            if incomplete{
+                relatedOK=false
+                var seen=Set(list.map(\.id))
+                list+=(taste.similar[seed] ?? []).filter{seen.insert($0.id).inserted}
+            }
+            related[seed]=Array(list.prefix(5))
         }
         for i in stride(from:0,to:sources.count,by:2){
             if Task.isCancelled{return false}
@@ -380,45 +416,59 @@ final class DailyRecommendations {
         }
         let candidates=(related.values.flatMap{$0}+fresh.tracks+offline).filter{!taste.ids.contains($0.id) && !taste.recordings.contains($0.recording)}
         let checked=await check(candidates.map(\.id),day:day,cache:&taste.evidence,session:session)
-        if relatedOK{taste.similar=related}else{for (seed,songs) in related{taste.similar[seed]=songs}}
+        for (seed,songs) in related where !songs.isEmpty{taste.similar[seed]=songs}
         if !fresh.tracks.isEmpty{taste.discovery=fresh}
         let stockedSeeds=related.values.filter{$0.contains(where:taste.permits)}.count
         let usable=stockedSeeds>=min(2,taste.dailySeeds.count) && fresh.tracks.contains(where:taste.permits)
-        let ok = !fresh.tracks.isEmpty && ((relatedOK && checked) || usable)
+        let ok = !fresh.tracks.isEmpty && ((relatedOK && checked.complete) || usable)
         if !ok{taste.discovery.day=0}
         return ok
     }
     func refresh(at now:Date,changed:@escaping()->Void){
         let day=EarDiary.dayKey(now)
-        guard task==nil,now>=retryAt,verifiedDay != day || taste?.day != day || taste?.discovery.day != day else{return}
+        guard task==nil,now>=retryAt,verifiedDay != day || taste?.day != day || taste?.discovery.day != day || retryAt != .distantPast else{return}
         let old=taste,styles=sources,fallback=offline,client=session
+        let replenish=note == .noRecommendations
         task=Task.detached(priority:.utility){
             guard let favorites=NetEaseFavorites.read() else{
-                await MainActor.run{guard !Task.isCancelled else{return};self.task=nil;self.verifiedDay=nil;self.retryAt=Date().addingTimeInterval(1800);changed()};return
+                await MainActor.run{
+                    guard !Task.isCancelled else{return}
+                    self.task=nil;self.verifiedDay=nil;self.note = .unavailable;self.retryAt=Date().addingTimeInterval(1800);changed()
+                };return
             }
             let previous=old.flatMap{$0.playlist==favorites.playlist ? $0:nil}
             var next=previous ?? EarTaste(playlist:favorites.playlist)
             next.use(favorites,at:now)
-            let verified=next
-            await MainActor.run{
-                guard !Task.isCancelled,EarDiary.dayKey(Date())==day else{return}
-                self.taste=verified;self.verifiedDay=day;changed()
-            }
+            let checked=await Self.learn(favorites,day:day,taste:&next,session:client)
             guard !Task.isCancelled else{return}
-            var ok=next.day==day
-            if !ok{ok=await Self.learn(favorites,day:day,taste:&next,session:client)}
-            if ok,next.discovery.day != day{ok=await Self.stock(day:day,taste:&next,sources:styles,offline:fallback,session:client)}
+            var stocked=true
+            if !next.seeds.isEmpty{
+                let hasCachedPicks = !EarPool(taste:next,offline:fallback,sources:styles).candidates.isEmpty
+                let verified=next
+                await MainActor.run{
+                    guard !Task.isCancelled,EarDiary.dayKey(Date())==day else{return}
+                    self.taste=verified;self.verifiedDay=day
+                    if hasCachedPicks{self.note=nil}
+                    changed()
+                }
+                if replenish || !hasCachedPicks || next.discovery.day != day{
+                    stocked=await Self.stock(day:day,taste:&next,sources:styles,offline:fallback,session:client)
+                }
+            }
             // Cards from yesterday can still be pinned when today's seeds or stock change.
             var keep=next.ids.union(fallback.map(\.id))
             for batch in [previous,next].compactMap({$0}){
                 keep.formUnion(batch.discovery.tracks.map(\.id));keep.formUnion(batch.similar.values.flatMap{$0}.map(\.id))
             }
             next.evidence=next.evidence.filter{keep.contains($0.key)}
-            let result=next,success=ok
+            let result=next
+            let usable = !EarPool(taste:result,offline:fallback,sources:styles).candidates.isEmpty
+            let retry = !usable || !checked || !stocked
             await MainActor.run{
                 guard !Task.isCancelled else{return};self.task=nil
                 guard EarDiary.dayKey(Date())==day else{self.verifiedDay=nil;self.retryAt = .distantPast;changed();return}
-                self.taste=result;self.verifiedDay=day;self.retryAt=success ? .distantPast:Date().addingTimeInterval(1800)
+                self.taste=result;self.verifiedDay=day;self.note=usable ? nil:.noRecommendations
+                self.retryAt=retry ? Date().addingTimeInterval(1800):.distantPast
                 if let data=try? JSONEncoder().encode(result){self.store.set(data,forKey:self.key)};changed()
             }
         }

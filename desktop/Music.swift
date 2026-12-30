@@ -60,27 +60,49 @@ final class SongAction:NSButton{
 
 final class SongBadge:NSView{
     let song=SongAction(frame:NSRect(x:1,y:0,width:93,height:39)),heart=SongAction(frame:NSRect(x:94,y:0,width:28,height:39))
+    let paper=SongAction(frame:NSRect(x:0,y:0,width:123,height:39))
     override var isFlipped:Bool{true}
     init(){
         super.init(frame:NSRect(x:141,y:36,width:123,height:39));isHidden=true
         heart.isHeart=true
-        for b in [song,heart]{b.isBordered=false;b.setButtonType(.momentaryChange);addSubview(b)}
+        for b in [song,heart,paper]{b.isBordered=false;b.setButtonType(.momentaryChange);addSubview(b)}
+        paper.isHidden=true
     }
     required init?(coder:NSCoder){fatalError()}
     override func draw(_ dirtyRect:NSRect){
+        if !paper.isHidden{
+            let sheet=NSBezierPath();sheet.move(to:NSPoint(x:1,y:2));sheet.line(to:NSPoint(x:111,y:1))
+            sheet.line(to:NSPoint(x:122,y:11));sheet.line(to:NSPoint(x:121,y:37));sheet.line(to:NSPoint(x:2,y:38));sheet.close()
+            col(0xfff5dd).setFill();sheet.fill();col(0xb69a64).setStroke();sheet.stroke()
+            let fold=NSBezierPath();fold.move(to:NSPoint(x:111,y:1));fold.line(to:NSPoint(x:111,y:11))
+            fold.line(to:NSPoint(x:122,y:11));fold.close();col(0xe8d6a7).setFill();fold.fill()
+            return
+        }
         let shape=NSBezierPath(roundedRect:bounds.insetBy(dx:0.8,dy:0.8),xRadius:12,yRadius:12)
         col(0xFFFBED).setFill();shape.fill();col(0x648572).setStroke();shape.lineWidth=1.15;shape.stroke()
         let seam=NSBezierPath();seam.move(to:NSPoint(x:94,y:9));seam.line(to:NSPoint(x:94,y:30));col(0xE7DECB).setStroke();seam.stroke()
     }
     func display(_ track:EarTrack,liked:Bool,pinned:Bool,platform:MusicPlatform){
-        isHidden=false;song.tag=track.id;heart.tag=track.id
+        isHidden=false;paper.isHidden=true;song.isHidden=false;heart.isHidden=false;song.tag=track.id;heart.tag=track.id
         song.title=track.name;song.header=(pinned ? "★ " : "♫ ")+platform.rawValue
         song.toolTip=track.name+" · "+track.artist+"｜"+platform.rawValue+" · 歌签保留五分钟"
         song.setAccessibilityLabel(platform.rawValue+" · "+track.name+"，"+track.artist)
         heart.liked=liked;heart.toolTip=liked ? "已喜欢 · 再点撤销":"喜欢这首，让小黑记住"
         heart.setAccessibilityLabel((liked ? "撤销喜欢 ":"喜欢 ")+track.name)
         heart.setAccessibilityValue(liked ? "已喜欢":"未喜欢")
-        song.needsDisplay=true;heart.needsDisplay=true
+        needsDisplay=true;song.needsDisplay=true;heart.needsDisplay=true
+    }
+    func display(_ note:MusicLibraryNote){
+        paper.title="小黑的曲库被偷啦？"
+        switch note{
+        case .unavailable:paper.header="暂时读不到网易云歌单"
+        case .noRecommendations:paper.header="这回没找到能推荐的新歌"
+        }
+        let help="点一下纸签，让小黑重新找歌。"
+        paper.toolTip=paper.title+" "+paper.header+"。"+help
+        paper.setAccessibilityLabel(paper.title+" "+paper.header);paper.setAccessibilityHelp(help)
+        song.isHidden=true;heart.isHidden=true;paper.isHidden=false;isHidden=false
+        needsDisplay=true;paper.needsDisplay=true
     }
 }
 final class HeadphoneMusic:NSObject,WKScriptMessageHandler{
@@ -244,6 +266,7 @@ final class HeadphoneMusic:NSObject,WKScriptMessageHandler{
         store.set(platform.rawValue,forKey:"dutycat.music.platform")
         button.song.target=self;button.song.action=#selector(openTag(_:))
         button.heart.target=self;button.heart.action=#selector(toggleHeart(_:))
+        button.paper.target=self;button.paper.action=#selector(retryLibrary)
     }
     func start(){
         for name in [NSNotification.Name.NSCalendarDayChanged,.NSSystemTimeZoneDidChange,.NSSystemClockDidChange]{
@@ -256,15 +279,21 @@ final class HeadphoneMusic:NSObject,WKScriptMessageHandler{
     @objc private func refresh(){
         guard !sleeping else{return}
         let now=Date()
-        if platform == .netease {
-            radio.refresh(at:now){[weak self] in self?.refresh()}
-        }
         let before=diary.card;var rng=SystemRandomNumberGenerator()
-        let track = platform == .netease
-            ? diary.present(round:round,scene:scene,at:now,pool:radio.pool,using:&rng)
-            : diary.presentBundled(round:round,scene:scene,at:now,tracks:radio.offline,sources:radio.sources,using:&rng)
+        var track:EarTrack?
+        if platform == .netease{
+            radio.refresh(at:now){[weak self] in self?.refresh()}
+            do{
+                track=try diary.present(round:round,scene:scene,at:now,pool:radio.pool,using:&rng)
+                if track != nil{radio.recordSelection(found:true,at:now)}
+            }catch{radio.recordSelection(found:false,at:now)}
+        }else{
+            track=diary.presentBundled(round:round,scene:scene,at:now,tracks:radio.offline,sources:radio.sources,using:&rng)
+        }
         if before?.track.id != diary.card?.track.id || before?.firstShown != diary.card?.firstShown{save()}
-        if let track=track{button.display(track,liked:diary.likedID(track) != nil,pinned:diary.card?.pinned(now)==true,platform:platform)}else{button.isHidden=true}
+        if let track=track{button.display(track,liked:diary.likedID(track) != nil,pinned:diary.card?.pinned(now)==true,platform:platform)}
+        else if platform == .netease,let note=radio.note{button.display(note)}
+        else{button.isHidden=true}
         let cal=Calendar.autoupdatingCurrent
         var dates=[cal.date(byAdding:.day,value:1,to:cal.startOfDay(for:now))!]
         if platform == .netease,radio.retryAt>now{dates.append(radio.retryAt)}
@@ -290,6 +319,10 @@ final class HeadphoneMusic:NSObject,WKScriptMessageHandler{
         else if (mode=="break" || mode=="idle"),let id=m["round"],!id.isEmpty{setScene(mode,round:id)}
     }
     @objc private func openTag(_ b:SongAction){openSong(b.pressedID ?? b.tag)}
+    @objc private func retryLibrary(){
+        guard platform == .netease,radio.note != nil else{return}
+        radio.retryNote();refresh()
+    }
     private func openSong(_ id:Int){
         guard let c=diary.card,c.track.id==id,permits(c.track) else{return}
         let ok=NSWorkspace.shared.open(platform.link(for:c.track))
@@ -345,7 +378,7 @@ final class HeadphoneMusic:NSObject,WKScriptMessageHandler{
             }
         }
         let now=Date()
-        if let c=diary.card,permits(c.track),!button.isHidden || c.pinned(now) || (c.openedIn==nil && c.isFresh(now)){
+        if let c=diary.card,permits(c.track),(!button.isHidden && !button.song.isHidden) || c.pinned(now) || (c.openedIn==nil && c.isFresh(now)){
             let item=sub.addItem(withTitle:(platform == .netease ? "去听「":"搜索「")+c.track.name+"」",action:#selector(menuSong(_:)),keyEquivalent:"")
             item.target=self;item.tag=c.track.id;item.toolTip=c.track.artist+" · "+platform.rawValue
         }
