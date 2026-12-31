@@ -18,11 +18,11 @@
 | 在浏览器里跟随本机任务 | Mac 双击 [启动值班室.command](启动值班室.command) | Python 3.9 或更高版本 |
 | 让小黑常驻桌面、出游寄信、播放 Apple Music 资料库 | 打开构建后的 `值班小猫.app` | macOS 26 或更高版本 |
 
-**源码 ZIP 不含已编译的 App。** [v3.0 发布页](https://github.com/VickyyLi/black_kitten/releases/tag/v3.0) 提供 Apple 芯片版 `xiaohei-macos-arm64.zip`。解压后可将「值班小猫.app」移到「应用程序」打开。要使用下文介绍的 3.3.0 桌宠功能，可按以下步骤从源码构建。
+Apple 芯片 Mac 用户可下载 `xiaohei-macos-arm64.zip`，解压后将「值班小猫.app」拖入「应用程序」打开。[下载最新正式版](https://github.com/VickyyLi/black_kitten/releases/latest)
 
 ### 构建 Mac 桌宠
 
-当前版本为 **3.3.0**。构建需要 Xcode Command Line Tools 和系统 Python 3。在解压后的仓库根目录运行以下命令。
+当前版本为 **3.3.1**。构建需要 Xcode Command Line Tools 和系统 Python 3。在解压后的仓库根目录运行以下命令。
 
 ```sh
 bash scripts/build-macos.sh

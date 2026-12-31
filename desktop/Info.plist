@@ -13,9 +13,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>3.3.0</string>
+	<string>3.3.1</string>
 	<key>CFBundleVersion</key>
-	<string>8</string>
+	<string>9</string>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>在小黑里浏览和搜索 Mac 的音乐资料库、点播歌曲及控制播放。</string>
 	<key>NSLocationUsageDescription</key>
