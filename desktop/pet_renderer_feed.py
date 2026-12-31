@@ -6,6 +6,8 @@ LOGS=HOME/"Library/Application Support/Trae CN/logs"
 REAL=b"[realtime] session status update received "
 META=b"[MetadataHandler] received metadata "
 DONE=b"[DoneHandler] Stream done event received "
+# Running, canceled, completed, failed, waiting for user confirmation.
+SESSION_STATUS={3:"busy",4:"stopped",5:"done",6:"stopped",8:"waiting"}
 
 def parent_session(j,sid):
     for obj in (j,j.get("context_metadata")):
@@ -38,7 +40,7 @@ def event(line):
         sid=j["sessionId"]; stamp=datetime.datetime.fromisoformat(line[:29].decode()).timestamp()
         label=""
         if tag==REAL:
-            status={3:"busy",5:"done"}.get(j.get("incomingStatus"))
+            status=SESSION_STATUS.get(j.get("incomingStatus"))
             stamp=(j.get("updatedAt") or stamp*1000)/1000
         elif tag==META:
             if j.get("message_type")!="task" or j.get("status")!="in_progress":

@@ -8,6 +8,7 @@ import tempfile
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -98,6 +99,34 @@ feed.merge([({now},'private-session','done','',None)], {{}}, {{}})
         subprocess.run([sys.executable, "-c", script], cwd=ROOT / "desktop", env=self.env, check=True)
         self.assertEqual([(j["source"], j["status"]) for j in self.jobs()],
                          [("codex", "busy"), ("trae", "done")])
+
+    @unittest.skipIf(os.name == "nt", "TRAE reader is macOS specific")
+    def test_trae_wait_cancel_error_and_resume(self):
+        with patch.object(sys, "path", [str(ROOT / "desktop"), *sys.path]):
+            import pet_renderer_feed as feed
+        stamp = 1_700_000_000
+
+        def observe(code, seconds):
+            payload = dict(sessionId="test-turn", incomingStatus=code, updatedAt=(stamp + seconds) * 1000)
+            event = feed.event(b"2026-01-01T12:00:00.000+08:00 " + feed.REAL + json.dumps(payload).encode())
+            self.assertIsNotNone(event)
+            feed.merge([event], {}, {})
+            job, = self.jobs()
+            return job
+
+        with patch.object(feed, "ROOT", self.desk.parent):
+            self.assertEqual(observe(3, 1)["status"], "busy")
+            waiting = observe(8, 2)
+            self.assertEqual(waiting["status"], "waiting")
+            self.assertNotIn("endedAt", waiting)
+            self.assertEqual(observe(3, 1), waiting)  # Replay of the old start.
+            self.assertEqual(observe(3, 3)["status"], "busy")
+            for code, end in [(4, 4), (6, 6)]:
+                stopped = observe(code, end)
+                self.assertEqual((stopped["status"], stopped["endStatus"], stopped["endedAt"]),
+                                 ("stopped", "stopped", stamp + end))
+                self.assertEqual(observe(3, end - 1), stopped)
+                self.assertEqual(observe(3, end + 1)["status"], "busy")
 
     def test_public_snapshot(self):
         self.send("codex", "UserPromptSubmit", prompt="private-prompt")

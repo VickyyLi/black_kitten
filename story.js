@@ -152,7 +152,9 @@ async function pollTasks(token){
    }
   }else{
    delete jobs.dataset.running;
+   const waiting=selected.find(j=>j.status==='waiting');
    jobs.textContent=running.map(j=>providers[j.source]+' #'+taskID(j.number)).join(' · ')||
+     (waiting?'等你确认 · '+providers[waiting.source]+' #'+taskID(waiting.number):'')||
      (stopped&&stopped.endedAt>Date.now()/1000-60?'已停止 · '+providers[stopped.source]+' #'+taskID(stopped.number):'已连接，等待本机任务');
   }
  }catch{
