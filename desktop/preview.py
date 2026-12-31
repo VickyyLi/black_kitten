@@ -37,7 +37,7 @@ def snapshot(feeds=()):
         source = job.get("source", "trae" if job.get("accountID") or not job.get("sessionID") else "legacy")
         if source not in SOURCES and source not in NAMES and source not in ("trae", "legacy"):
             source = "custom"
-        if job["status"] in ("busy", "done", "stopped"):
+        if job["status"] in ("busy", "waiting", "done", "stopped"):
             rows.append(dict(number=int(job["number"]), source=source, status=job["status"],
                              endedAt=job.get("endedAt", 0), endStatus=job.get("endStatus")))
     return rows

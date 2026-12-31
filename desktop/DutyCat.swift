@@ -196,6 +196,7 @@ final class Cat:NSView,WKNavigationDelegate,NSMenuDelegate,NSMenuItemValidation{
     var mutedSources = Set(defaults.stringArray(forKey:"deskMutedSources") ?? [])
     struct Job:Codable {
         let label:String;let number:Int;var status:String;let updated:Double
+        var isUnfinished:Bool {status=="busy" || status=="waiting"}
         var sessionID:String?,accountID:String?,parentSessionID:String?
         var source:String?,wrapped:Bool?
         // Original desk entries had no source. Keep their existing TRAE route.
@@ -282,7 +283,7 @@ final class Cat:NSView,WKNavigationDelegate,NSMenuDelegate,NSMenuItemValidation{
         for var j in all.sorted(by:{($0.endedAt ?? $0.updated,$0.number)<($1.endedAt ?? $1.updated,$1.number)}){
             let key=String(j.number)
             guard let armed=watch.armed[key] else{continue}
-            let end=j.endedAt ?? (j.status=="busy" ? 0:j.updated)
+            let end=j.endedAt ?? (j.isUnfinished ? 0:j.updated)
             guard end>armed else{continue}
             j.status=j.endStatus ?? j.status;watch.notes.append(j);watch.armed.removeValue(forKey:key);changed=true
         }
@@ -380,7 +381,7 @@ final class Cat:NSView,WKNavigationDelegate,NSMenuDelegate,NSMenuItemValidation{
             let parentMenu=ParentChoices();parentMenu.childID=j.number;parentMenu.delegate=self
             m.addItem(.separator());m.setSubmenu(parentMenu,for:m.addItem(withTitle:"所属主任务",action:nil,keyEquivalent:""))
         }
-        if j.status=="busy"{m.addItem(.separator());let armed=watch.armed[String(j.number)] != nil
+        if j.isUnfinished{m.addItem(.separator());let armed=watch.armed[String(j.number)] != nil
             let w=m.addItem(withTitle:armed ? "取消盯这轮":"这轮好了叫我",action:#selector(toggleWatch(_:)),keyEquivalent:"")
             w.target=self;w.representedObject=j;w.state=armed ? .on:.off
         };return m
@@ -440,7 +441,7 @@ final class Cat:NSView,WKNavigationDelegate,NSMenuDelegate,NSMenuItemValidation{
         familyPool=localJobs.filter{!mutedSources.contains($0.origin) && !($0.origin=="codex" && desktop.contains($0.sessionID ?? ""))}+live
         let seen=defaults.double(forKey:"deskSeen")
         jobs=familyPool.filter{j in
-            if j.status=="busy" {return true}
+            if j.isUnfinished{return true}
             if (j.origin=="desktop" || j.origin=="cloud") && j.updated<launched {return false}
             return j.updated>seen
         }.sorted{$0.updated>$1.updated}
@@ -459,7 +460,13 @@ final class Cat:NSView,WKNavigationDelegate,NSMenuDelegate,NSMenuItemValidation{
         refreshBalls()
     }
     func jobLabel(_ j:Job)->String{
-        let state = j.status=="busy" ? "打工中" : (j.status=="done" ? "本轮结束 ✓" : "已停止")
+        let state:String
+        switch j.status{
+        case "busy":state="打工中"
+        case "waiting":state="等你确认"
+        case "done":state="本轮结束 ✓"
+        default:state="已停止"
+        }
         let label = j.label==j.sourceName ? "" : "  "+j.label
         return "\(j.sourceName) #\(j.shortID)"+label+" · "+state
     }
