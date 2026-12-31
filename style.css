@@ -205,8 +205,8 @@ body.large::before{content:"";position:fixed;inset:0;z-index:2}
 #library{margin-left:auto}
 #libraryDialog{width:min(600px,95%);max-height:90dvh;padding:21px}
 #platforms{margin:16px 0;flex-wrap:wrap}
-#appleModes{margin-bottom:10px;flex-wrap:wrap}
-#appleModes button{padding:6px 9px}
+#appleModes,#neteasePlayer{margin-bottom:10px;flex-wrap:wrap}
+#appleModes button,#neteasePlayer button{padding:6px 9px}
 #macCatalog{margin-left:auto;color:var(--accent)}
 #macPlayer{gap:6px}
 #macPlayer button{padding:5px}

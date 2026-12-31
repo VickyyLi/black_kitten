@@ -82,6 +82,10 @@ final class Workbench: NSObject, WKNavigationDelegate, WKScriptMessageHandlerWit
             reply(true,nil)
         case let action where action.hasPrefix("music:"):
             cat.music.appleMusic(String(action.dropFirst(6)),reply:reply)
+        case "netease:permissions":
+            cat.permissions.show(.accessibility);reply(true,nil)
+        case let action where action.hasPrefix("netease:"):
+            cat.music.netEaseMusic(String(action.dropFirst(8)),reply:reply)
         case let term where term.hasPrefix("apple:"):
             search?.cancel()
             var url=URLComponents(string:"https://itunes.apple.com/search?country=hk&media=music&entity=song&limit=20")!

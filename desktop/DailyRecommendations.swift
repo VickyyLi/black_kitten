@@ -43,7 +43,36 @@ struct EarTaste:Codable {
         }
     }
 }
-enum MusicLibraryNote:Error { case unavailable,noRecommendations }
+enum MusicLibraryNote:Error { case permissionDenied,unavailable,chooseAccount,noRecommendations }
+
+enum RecommendationProgress:Equatable {
+    case idle,reading,failed(NetEaseFavorites.ReadError)
+    case learning(total:Int,dated:Int)
+    case finding(total:Int,dated:Int,seeds:Int)
+    case finished(total:Int,dated:Int,seeds:Int,candidates:Int,incomplete:Bool)
+
+    var readSucceeded:Bool{
+        switch self{case .learning,.finding,.finished:return true;default:return false}
+    }
+    var message:String{
+        switch self{
+        case .idle:return "尚未检查本次歌单。"
+        case .reading:return "正在读取本机「我喜欢的音乐」…"
+        case .failed(.permissionDenied):return "系统阻止了读取。请在 macOS 弹窗中允许「罗小黑」访问其他 App 的数据，再重新检查。"
+        case .failed(.unavailable):return "未读到有效歌单，不能确认授权状态。请在网易云打开「我喜欢的音乐」，待加载后再试。"
+        case .failed(.chooseAccount):return "缓存中无法唯一确定当前账号。这不是权限问题。请点「选择账号」，按网易云个人主页链接中的用户 ID 选择；不会合并账号。"
+        case let .learning(total,dated):return "已读 \(total) 首，\(dated) 首有收藏时间。正在核对歌曲语言（优先使用本机记录）…"
+        case let .finding(total,dated,seeds):return "已读 \(total) 首，\(dated) 首有收藏时间，\(seeds) 首符合语言条件。正在整理候选歌曲…"
+        case let .finished(total,dated,seeds,candidates,incomplete):
+            let summary="已读 \(total) 首 → 有收藏时间 \(dated) 首 → 符合语言条件的样本 \(seeds) 首 → 候选 \(candidates) 首。"
+            if total==0{return summary+"红心歌单为空。"}
+            if dated==0{return summary+"缓存缺少收藏时间，请在网易云加载歌单详情后重试；无需重新授权。"}
+            if incomplete{return summary+"在线资料未取全，稍后可重试。"}
+            if seeds==0{return summary+"没有确认符合语言条件的样本，无需重新授权。"}
+            return summary+(candidates==0 ? "暂无合适的新歌。":"戴耳机时会从候选中避开近期已推荐和已喜欢的歌曲。")
+        }
+    }
+}
 struct EarPool {
     typealias Candidate=(song:EarTrack,seed:Int,exploration:Bool)
     let taste:EarTaste?,offline:[EarTrack],sources:[EarSource]
@@ -295,20 +324,28 @@ final class DailyRecommendations {
     private var taste:EarTaste?,verifiedDay:Int?,task:Task<Void,Never>?
     private(set) var retryAt=Date.distantPast
     private(set) var note:MusicLibraryNote?
-    init(directory:URL,store:UserDefaults){
+    private(set) var progress:RecommendationProgress = .idle {didSet{progressChanged?()}}
+    var progressChanged:(()->Void)?
+    private var generation=UUID()
+    typealias ReadLibrary=(String?) throws(NetEaseFavorites.ReadError)->NetEaseFavorites
+    private let readLibrary:ReadLibrary
+    init(directory:URL,store:UserDefaults,configuration:URLSessionConfiguration = .ephemeral,
+         readLibrary:@escaping ReadLibrary = { owner throws(NetEaseFavorites.ReadError) in try NetEaseFavorites.read(owner:owner) }){
+        self.readLibrary=readLibrary
         func read<T:Decodable>(_ file:String,_ type:T.Type)->T?{
             (try? Data(contentsOf:directory.appendingPathComponent(file))).flatMap{try? JSONDecoder().decode(type,from:$0)}
         }
         sources=read("sources.json",[EarSource].self) ?? [];offline=read("tracks.json",[EarTrack].self) ?? []
         self.store=store;taste=store.data(forKey:key).flatMap{try? JSONDecoder().decode(EarTaste.self,from:$0)}
-        let conf=URLSessionConfiguration.ephemeral;conf.httpShouldSetCookies=false;conf.httpCookieStorage=nil;conf.urlCredentialStorage=nil
+        let conf=configuration;conf.httpShouldSetCookies=false;conf.httpCookieStorage=nil;conf.urlCredentialStorage=nil
         conf.timeoutIntervalForRequest=7;conf.timeoutIntervalForResource=12;conf.httpMaximumConnectionsPerHost=2
         conf.httpAdditionalHeaders=["User-Agent":"Mozilla/5.0","Accept-Language":"zh-CN,zh;q=0.9"]
         session=URLSession(configuration:conf)
     }
     var pool:EarPool{EarPool(taste:verifiedDay==EarDiary.dayKey(Date()) && taste?.seeds.isEmpty==false ? taste:nil,offline:offline,sources:sources)}
-    func recheckSource(){task?.cancel();task=nil;verifiedDay=nil;note=nil;retryAt = .distantPast}
-    func retryNote(){if task==nil,note != nil{retryAt = .distantPast;verifiedDay=nil}}
+    func recheckSource(){
+        generation=UUID();task?.cancel();task=nil;verifiedDay=nil;note=nil;retryAt = .distantPast;progress = .idle
+    }
     func recordSelection(found:Bool,at now:Date){
         if found{if note == .noRecommendations{note=nil}}
         else if task==nil{
@@ -424,17 +461,33 @@ final class DailyRecommendations {
         if !ok{taste.discovery.day=0}
         return ok
     }
-    func refresh(at now:Date,changed:@escaping()->Void){
+    func refresh(at now:Date,owner:String?=nil,force:Bool=false,changed:@escaping()->Void){
+        if force{recheckSource()}
         let day=EarDiary.dayKey(now)
         guard task==nil,now>=retryAt,verifiedDay != day || taste?.day != day || taste?.discovery.day != day || retryAt != .distantPast else{return}
         let old=taste,styles=sources,fallback=offline,client=session
-        let replenish=note == .noRecommendations
+        let replenish=force || note == .noRecommendations,run=generation,load=readLibrary
+        progress = .reading
         task=Task.detached(priority:.utility){
-            guard let favorites=NetEaseFavorites.read() else{
+            let favorites:NetEaseFavorites
+            do throws(NetEaseFavorites.ReadError){favorites=try load(owner)}
+            catch{
                 await MainActor.run{
-                    guard !Task.isCancelled else{return}
-                    self.task=nil;self.verifiedDay=nil;self.note = .unavailable;self.retryAt=Date().addingTimeInterval(1800);changed()
+                    guard self.generation==run,!Task.isCancelled else{return}
+                    switch error{
+                    case .chooseAccount:self.note = .chooseAccount
+                    case .permissionDenied:self.note = .permissionDenied
+                    case .unavailable:self.note = .unavailable
+                    }
+                    self.task=nil;self.verifiedDay=nil;self.retryAt=Date().addingTimeInterval(1800)
+                    self.progress = .failed(error);changed()
                 };return
+            }
+            guard !Task.isCancelled else{return}
+            let total=favorites.ids.count,dated=favorites.recent.count
+            await MainActor.run{
+                guard self.generation==run,!Task.isCancelled else{return}
+                self.progress = .learning(total:total,dated:dated)
             }
             let previous=old.flatMap{$0.playlist==favorites.playlist ? $0:nil}
             var next=previous ?? EarTaste(playlist:favorites.playlist)
@@ -446,7 +499,8 @@ final class DailyRecommendations {
                 let hasCachedPicks = !EarPool(taste:next,offline:fallback,sources:styles).candidates.isEmpty
                 let verified=next
                 await MainActor.run{
-                    guard !Task.isCancelled,EarDiary.dayKey(Date())==day else{return}
+                    guard self.generation==run,!Task.isCancelled,EarDiary.dayKey(Date())==day else{return}
+                    self.progress = .finding(total:total,dated:dated,seeds:verified.seeds.count)
                     self.taste=verified;self.verifiedDay=day
                     if hasCachedPicks{self.note=nil}
                     changed()
@@ -462,13 +516,15 @@ final class DailyRecommendations {
             }
             next.evidence=next.evidence.filter{keep.contains($0.key)}
             let result=next
-            let usable = !EarPool(taste:result,offline:fallback,sources:styles).candidates.isEmpty
-            let retry = !usable || !checked || !stocked
+            let candidates=Set(EarPool(taste:result,offline:fallback,sources:styles).candidates.map(\.song.id)).count
+            let usable=candidates>0,incomplete = !checked || !stocked
+            let retry = !usable || incomplete
             await MainActor.run{
-                guard !Task.isCancelled else{return};self.task=nil
+                guard self.generation==run,!Task.isCancelled else{return};self.task=nil
                 guard EarDiary.dayKey(Date())==day else{self.verifiedDay=nil;self.retryAt = .distantPast;changed();return}
                 self.taste=result;self.verifiedDay=day;self.note=usable ? nil:.noRecommendations
                 self.retryAt=retry ? Date().addingTimeInterval(1800):.distantPast
+                self.progress = .finished(total:total,dated:dated,seeds:result.seeds.count,candidates:candidates,incomplete:incomplete)
                 if let data=try? JSONEncoder().encode(result){self.store.set(data,forKey:self.key)};changed()
             }
         }
