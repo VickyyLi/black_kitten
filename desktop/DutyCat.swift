@@ -48,7 +48,12 @@ final class Cat:NSView,WKNavigationDelegate,NSMenuDelegate,NSMenuItemValidation{
         if pop.isShown{album.render()}
     }
     private var outing:(place:Place,due:Double)?
-    private lazy var travelPermission = CLLocationManager()
+    lazy var permissions=PermissionGuide(music:music,store:defaults)
+    func openFirstRunGuide(){
+        music.showPermissions={[weak self] step in self?.permissions.show(step)}
+        if !defaults.bool(forKey:PermissionGuide.seenKey){permissions.show()}
+    }
+    @objc private func openPermissionGuide(){permissions.show()}
     private var away:Bool { trip.away || outing != nil }
     private var deskIsIdle:Bool { validDesk && !jobs.contains{$0.status=="busy"} }
     private var canStartOuting:Bool { deskIsIdle && !sleeping && !away }
@@ -498,15 +503,6 @@ final class Cat:NSView,WKNavigationDelegate,NSMenuDelegate,NSMenuItemValidation{
         }
         mergeJobs()
     }
-    @objc private func askForTravelLocation(){
-        NotificationCenter.default.removeObserver(self,name:NSApplication.didBecomeActiveNotification,object:NSApp)
-        travelPermission.requestWhenInUseAuthorization()
-    }
-    @objc private func enableTravelLocation(){
-        if NSApp.isActive{askForTravelLocation();return}
-        NotificationCenter.default.addObserver(self,selector:#selector(askForTravelLocation),name:NSApplication.didBecomeActiveNotification,object:NSApp)
-        NSApp.activate()
-    }
     func validateMenuItem(_ item:NSMenuItem)->Bool{
         if item.action == #selector(startOuting){return canStartOuting}
         if item.action == #selector(recall){return away}
@@ -515,9 +511,7 @@ final class Cat:NSView,WKNavigationDelegate,NSMenuDelegate,NSMenuItemValidation{
     func menuExtras(_ m:NSMenu){
         m.addItem(withTitle:"工作台",action:#selector(openStudio),keyEquivalent:"").target=self
         m.addItem(withTitle:away ? "召回":"出游",action:away ? #selector(recall):#selector(startOuting),keyEquivalent:"").target=self
-        if travelPermission.authorizationStatus == .notDetermined{
-            m.addItem(withTitle:"允许自动旅行使用城市定位…",action:#selector(enableTravelLocation),keyEquivalent:"").target=self
-        }
+        m.addItem(withTitle:"权限向导…",action:#selector(openPermissionGuide),keyEquivalent:"").target=self
         m.setSubmenu(interactionMenu(),for:m.addItem(withTitle:"互动",action:nil,keyEquivalent:""))
         m.addItem(withTitle:"选歌",action:#selector(openMusic),keyEquivalent:"").target=self
         m.addItem(.separator())
@@ -769,4 +763,6 @@ let timer=Timer(timeInterval:0.05,repeats:true){_ in
     let age=cat.tick-cat.postedAt;if age<0.65{cat.pack.bounce=min(1,age/0.5);cat.pack.needsDisplay=true}
     if cat.slots.contains(where:{$0.job.status=="busy"}){cat.setNeedsDisplay(NSRect(x:0,y:157,width:wrap,height:cat.bounds.height-157))}
 }
-timer.tolerance=0.012;RunLoop.main.add(timer,forMode:.common);app.run()
+timer.tolerance=0.012;RunLoop.main.add(timer,forMode:.common)
+DispatchQueue.main.async{cat.openFirstRunGuide()}
+app.run()

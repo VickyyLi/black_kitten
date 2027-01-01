@@ -96,9 +96,31 @@ function stopStream(){
  $('library').textContent='选歌';
 }
 $('stopStream').onclick=stopStream;
+async function neteasePlayer(command,home=false){
+ const report=text=>{
+  if(home){if($('music').value==='netease'&&command==='play:'+tracks[index].id)$('songStatus').textContent=text}
+  else if(source==='netease')$('collectionHint').textContent=text;
+ };
+ try{
+  const result=await nativeDesk.postMessage('netease:'+command);
+  if(result==='client'){
+   stopStream();
+   if(musicStartedHere)macPlayer('pause');
+  }
+  if(command.startsWith('play:'))report(result==='client'?
+   '已把点播请求发给网易云客户端。播放结果以客户端为准。':'未能在客户端点播，已打开歌曲网页。');
+  else if(['toggle','next','previous'].includes(command))report('已将操作交给网易云客户端。');
+ }catch(error){report(error.message)}
+}
+$('openSong').onclick=event=>{
+ if(!nativeDesk||$('music').value!=='netease')return;
+ event.preventDefault();return neteasePlayer('play:'+tracks[index].id,true);
+};
+for(const btn of $('neteasePlayer').querySelectorAll('button'))btn.onclick=()=>neteasePlayer(btn.dataset.command);
 function selectSong(track){
  if(source==='local'){setMusic(track);return}
  if(source==='mac')return macPlayer('play:'+track.id);
+ if(nativeDesk&&source==='netease')return neteasePlayer('play:'+track.id);
  if(musicStartedHere)macPlayer('pause');
  const {id,name,artist}=track;
  const players={
@@ -133,6 +155,7 @@ function chooseSource(next){
  $('macLibrary').setAttribute('aria-pressed',mac);
  $('applePreview').setAttribute('aria-pressed',!mac);
  $('macPlayer').hidden=!mac;
+ $('neteasePlayer').hidden=!nativeDesk||source!=='netease';
  $('nowLocal').hidden=mac||!$('stream').hidden;
  $('findMusic').hidden=source==='local';
  if(mac){

@@ -140,15 +140,15 @@ struct TravelCity {
     private let manager = CLLocationManager()
     private var pending: CheckedContinuation<CLLocation?,Never>?
     private var timeout: DispatchWorkItem?
-    private var asked = false, locating = false
+    private var locating = false
 
     func currentCity() async -> TravelCity? {
-        guard !Task.isCancelled else { return nil }
+        guard !Task.isCancelled,manager.authorizationStatus == .authorizedAlways else{return nil}
         let fix: CLLocation? = await withCheckedContinuation { continuation in
             pending = continuation
             let limit = DispatchWorkItem { [weak self] in self?.finish(nil) }
             timeout = limit
-            DispatchQueue.main.asyncAfter(deadline: .now() + (manager.authorizationStatus == .notDetermined ? 30 : 15), execute: limit)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 15, execute: limit)
             manager.desiredAccuracy = kCLLocationAccuracyThreeKilometers;manager.delegate = self
             locationManagerDidChangeAuthorization(manager)
         }
@@ -158,8 +158,6 @@ struct TravelCity {
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         guard pending != nil else { return }
         switch manager.authorizationStatus {
-        case .notDetermined:
-            if !asked { asked=true;manager.requestWhenInUseAuthorization() }
         case .authorizedAlways, .authorizedWhenInUse:
             guard !locating else { return };locating=true
             manager.requestLocation()

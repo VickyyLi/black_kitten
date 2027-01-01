@@ -85,20 +85,32 @@ final class SongBadge:NSView{
     func display(_ track:EarTrack,liked:Bool,pinned:Bool,platform:MusicPlatform){
         isHidden=false;paper.isHidden=true;song.isHidden=false;heart.isHidden=false;song.tag=track.id;heart.tag=track.id
         song.title=track.name;song.header=(pinned ? "★ " : "♫ ")+platform.rawValue
-        song.toolTip=track.name+" · "+track.artist+"｜"+platform.rawValue+" · 歌签保留五分钟"
+        song.toolTip=track.name+" · "+track.artist+"｜"+(platform == .netease ? "在网易云播放":"在"+platform.rawValue+"搜索")
         song.setAccessibilityLabel(platform.rawValue+" · "+track.name+"，"+track.artist)
-        heart.liked=liked;heart.toolTip=liked ? "已喜欢 · 再点撤销":"喜欢这首，让小黑记住"
+        heart.liked=liked;heart.toolTip=liked ? "小黑已记住 · 再点撤销":"喜欢这首（只记录在小黑里）"
         heart.setAccessibilityLabel((liked ? "撤销喜欢 ":"喜欢 ")+track.name)
         heart.setAccessibilityValue(liked ? "已喜欢":"未喜欢")
         needsDisplay=true;song.needsDisplay=true;heart.needsDisplay=true
     }
     func display(_ note:MusicLibraryNote){
-        paper.title="小黑的曲库被偷啦？"
+        let help:String
         switch note{
-        case .unavailable:paper.header="暂时读不到网易云歌单"
-        case .noRecommendations:paper.header="这回没找到能推荐的新歌"
+        case .permissionDenied:
+            paper.header="网易云歌单"
+            paper.title="需要访问权限"
+            help="点一下纸签，查看授权方法。"
+        case .unavailable:
+            paper.header="暂时读不到网易云歌单"
+            paper.title="点此重新检查歌单"
+            help="请在网易云音乐客户端登录并打开「我喜欢的音乐」，等列表加载后再重试。"
+        case .chooseAccount:
+            paper.header="网易云歌单来源待确认";paper.title="点此选择账号"
+            help="缓存中无法确认当前账号；无需再次授权。"
+        case .noRecommendations:
+            paper.header="这回没找到能推荐的新歌"
+            paper.title="查看推荐检查结果"
+            help="点一下纸签，查看歌单、语言筛选和候选歌曲数量。"
         }
-        let help="点一下纸签，让小黑重新找歌。"
         paper.toolTip=paper.title+" "+paper.header+"。"+help
         paper.setAccessibilityLabel(paper.title+" "+paper.header);paper.setAccessibilityHelp(help)
         song.isHidden=true;heart.isHidden=true;paper.isHidden=false;isHidden=false
@@ -107,6 +119,17 @@ final class SongBadge:NSView{
 }
 final class HeadphoneMusic:NSObject,WKScriptMessageHandler{
     var changed:(()->Void)?
+    var showPermissions:((PermissionGuide.Step)->Void)?
+    private let cacheAccessKey="dutycat.music.netease.cache.enabled"
+    var netEaseCacheEnabled:Bool{store.bool(forKey:cacheAccessKey)}
+    var recommendationChanged:(()->Void)?
+    var recommendationProgress:RecommendationProgress{radio.progress}
+    private(set) var selectedOwner:String?
+    func checkNetEaseCache(owner:String?){selectedOwner=owner;checkNetEaseCache()}
+    func checkNetEaseCache(){refreshLibrary(at:Date(),force:true);refresh()}
+    private func refreshLibrary(at now:Date,force:Bool=false){
+        radio.refresh(at:now,owner:selectedOwner,force:force){[weak self] in self?.refresh()}
+    }
     private var player:AVAudioPlayer?
     private let builtIn:URL
     private var trackName="窗边小憩"
@@ -264,9 +287,15 @@ final class HeadphoneMusic:NSObject,WKScriptMessageHandler{
         diary=store.data(forKey:key).flatMap{try? JSONDecoder().decode(EarDiary.self,from:$0)} ?? EarDiary()
         super.init()
         store.set(platform.rawValue,forKey:"dutycat.music.platform")
+        radio.progressChanged={[weak self] in
+            guard let self=self else{return}
+            if self.radio.progress.readSucceeded && !self.netEaseCacheEnabled{self.store.set(true,forKey:self.cacheAccessKey)}
+            if self.radio.progress == .failed(.permissionDenied){self.store.set(false,forKey:self.cacheAccessKey)}
+            self.recommendationChanged?()
+        }
         button.song.target=self;button.song.action=#selector(openTag(_:))
         button.heart.target=self;button.heart.action=#selector(toggleHeart(_:))
-        button.paper.target=self;button.paper.action=#selector(retryLibrary)
+        button.paper.target=self;button.paper.action=#selector(showLibraryPermission)
     }
     func start(){
         for name in [NSNotification.Name.NSCalendarDayChanged,.NSSystemTimeZoneDidChange,.NSSystemClockDidChange]{
@@ -282,17 +311,20 @@ final class HeadphoneMusic:NSObject,WKScriptMessageHandler{
         let before=diary.card;var rng=SystemRandomNumberGenerator()
         var track:EarTrack?
         if platform == .netease{
-            radio.refresh(at:now){[weak self] in self?.refresh()}
-            do{
-                track=try diary.present(round:round,scene:scene,at:now,pool:radio.pool,using:&rng)
-                if track != nil{radio.recordSelection(found:true,at:now)}
-            }catch{radio.recordSelection(found:false,at:now)}
+            if netEaseCacheEnabled{
+                refreshLibrary(at:now)
+                do{
+                    track=try diary.present(round:round,scene:scene,at:now,pool:radio.pool,using:&rng)
+                    if track != nil{radio.recordSelection(found:true,at:now)}
+                }catch{radio.recordSelection(found:false,at:now)}
+            }
         }else{
             track=diary.presentBundled(round:round,scene:scene,at:now,tracks:radio.offline,sources:radio.sources,using:&rng)
         }
         if before?.track.id != diary.card?.track.id || before?.firstShown != diary.card?.firstShown{save()}
         if let track=track{button.display(track,liked:diary.likedID(track) != nil,pinned:diary.card?.pinned(now)==true,platform:platform)}
         else if platform == .netease,let note=radio.note{button.display(note)}
+        else if platform == .netease,!netEaseCacheEnabled,radio.progress == .idle,scene != "off"{button.display(.permissionDenied)}
         else{button.isHidden=true}
         let cal=Calendar.autoupdatingCurrent
         var dates=[cal.date(byAdding:.day,value:1,to:cal.startOfDay(for:now))!]
@@ -319,15 +351,38 @@ final class HeadphoneMusic:NSObject,WKScriptMessageHandler{
         else if (mode=="break" || mode=="idle"),let id=m["round"],!id.isEmpty{setScene(mode,round:id)}
     }
     @objc private func openTag(_ b:SongAction){openSong(b.pressedID ?? b.tag)}
-    @objc private func retryLibrary(){
-        guard platform == .netease,radio.note != nil else{return}
-        radio.retryNote();refresh()
+    @objc private func showLibraryPermission(){showPermissions?(.netease)}
+    func netEaseMusic(_ action:String,reply:@escaping (Any?,String?)->Void){
+        if action=="open"{
+            openClient(.netease){reply($0==nil ? true:nil,$0)};return
+        }
+        if action.hasPrefix("play:"),let id=Int(action.dropFirst(5)),id>0{
+            playNetEase(id,page:URL(string:"https://music.163.com/song?id=\(id)")!){result in
+                reply(result,result==nil ? "无法打开网易云客户端或歌曲网页。":nil)
+            };return
+        }
+        guard let command=NetEasePlayer.Command(rawValue:action) else{reply(nil,"无效的网易云操作");return}
+        NetEasePlayer.send(command){error in reply(error==nil ? true:nil,error)}
+    }
+    private func playNetEase(_ id:Int,page:URL,reply:@escaping (String?)->Void){
+        func fallback(){reply(NSWorkspace.shared.open(page) ? "web":nil)}
+        guard let url=NetEasePlayer.songURL(id),let client=NetEasePlayer.client else{fallback();return}
+        NSWorkspace.shared.open([url],withApplicationAt:client,configuration:.init()){_,error in
+            DispatchQueue.main.async { [self] in
+                if error != nil{fallback();return}
+                player?.pause();changed?();reply("client")
+            }
+        }
     }
     private func openSong(_ id:Int){
         guard let c=diary.card,c.track.id==id,permits(c.track) else{return}
-        let ok=NSWorkspace.shared.open(platform.link(for:c.track))
-        diary.touch(id:id,at:Date(),opened:ok,in:round);save();refresh()
-        if !ok{button.song.toolTip="未能打开"+platform.rawValue+"，请重试"}
+        let service=platform,openedIn=round
+        func finish(_ ok:Bool){
+            diary.touch(id:id,at:Date(),opened:ok,in:openedIn);save();refresh()
+            if !ok{button.song.toolTip="未能打开"+service.rawValue+"，请重试"}
+        }
+        if service == .netease{playNetEase(id,page:c.track.page){finish($0 != nil)}}
+        else{finish(NSWorkspace.shared.open(service.link(for:c.track)))}
     }
     @objc private func toggleHeart(_ b:SongAction){
         let id=b.pressedID ?? b.tag
@@ -335,16 +390,32 @@ final class HeadphoneMusic:NSObject,WKScriptMessageHandler{
         diary.heart(id:id,at:Date());save();refresh()
     }
     @objc private func menuSong(_ item:NSMenuItem){openSong(item.tag)}
-    @objc private func openClient(){
-        if let appID=platform.appID,let url=NSWorkspace.shared.urlForApplication(withBundleIdentifier:appID){
-            NSWorkspace.shared.openApplication(at:url,configuration:.init()){_,err in if let err=err{DispatchQueue.main.async{NSAlert(error:err).runModal()}}}
-        }else{NSWorkspace.shared.open(platform.home)}
+    @objc private func openSelectedClient(){openClient(platform){error in
+        guard let error=error else{return}
+        let alert=NSAlert();alert.messageText="无法打开客户端";alert.informativeText=error;alert.runModal()
+    }}
+    private func openClient(_ service:MusicPlatform,reply:@escaping (String?)->Void){
+        if let appID=service.appID,let url=NSWorkspace.shared.urlForApplication(withBundleIdentifier:appID){
+            NSWorkspace.shared.openApplication(at:url,configuration:.init()){_,error in
+                DispatchQueue.main.async{reply(error?.localizedDescription)}
+            }
+        }else{reply(NSWorkspace.shared.open(service.home) ? nil:"无法打开"+service.rawValue)}
     }
     @objc private func choosePlatform(_ item:NSMenuItem){
         guard let choice=MusicPlatform(rawValue:item.title) else{return}
         if choice != platform{radio.recheckSource()}
         platform=choice;store.set(choice.rawValue,forKey:"dutycat.music.platform")
         refresh()
+    }
+    @objc private func controlNetEase(_ item:NSMenuItem){
+        guard let command=item.representedObject as? NetEasePlayer.Command else{return}
+        netEaseMusic(command.rawValue){_,error in
+            guard let error=error else{return}
+            let alert=NSAlert();alert.messageText="未能控制网易云音乐";alert.informativeText=error
+            let needsPermission = !PermissionGuide.accessibilityAllowed
+            if needsPermission{alert.addButton(withTitle:"查看辅助功能授权");alert.addButton(withTitle:"稍后")}
+            if alert.runModal() == .alertFirstButtonReturn && needsPermission{self.showPermissions?(.accessibility)}
+        }
     }
     // Send Apple events only for explicit user actions, never for a song recommendation.
     @objc private func controlMusic(_ item:NSMenuItem){
@@ -370,7 +441,18 @@ final class HeadphoneMusic:NSObject,WKScriptMessageHandler{
             item.target=self;item.state=service==platform ? .on:.off
         }
         sub.addItem(.separator())
-        sub.addItem(withTitle:"打开"+platform.rawValue,action:#selector(openClient),keyEquivalent:"").target=self
+        sub.addItem(withTitle:"打开"+platform.rawValue,action:#selector(openSelectedClient),keyEquivalent:"").target=self
+        if platform == .netease {
+            sub.addItem(withTitle:"检查网易云歌单与权限…",action:#selector(showLibraryPermission),keyEquivalent:"").target=self
+            if NetEasePlayer.client != nil{
+                let controls=NSMenu()
+                for command in NetEasePlayer.Command.allCases{
+                    let item=controls.addItem(withTitle:command.title,action:#selector(controlNetEase(_:)),keyEquivalent:"")
+                    item.target=self;item.representedObject=command
+                }
+                sub.setSubmenu(controls,for:sub.addItem(withTitle:"网易云播放控制",action:nil,keyEquivalent:""))
+            }
+        }
         if platform == .apple {
             for (tag,title) in ["播放 / 暂停","下一首","上一首"].enumerated() {
                 let item=sub.addItem(withTitle:title,action:#selector(controlMusic(_:)),keyEquivalent:"")

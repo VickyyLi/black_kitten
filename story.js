@@ -218,7 +218,8 @@ function renderTrack(){
  $('song').textContent=$('song').title=track.name;
  $('artist').textContent=$('artist').title=track.artist;
  $('openSong').href=urls[platform];
- $('openSong').firstElementChild.textContent=platform==='netease'?'去听歌':'去搜索';
+ $('songStatus').textContent='';
+ $('openSong').firstElementChild.textContent=platform==='netease'?(nativeDesk?'在网易云播放':'去听歌'):'去搜索';
  $('like').setAttribute('aria-pressed',String(likes.has(String(track.id))));
  $('like').title=likes.has(String(track.id))?'取消喜欢':'喜欢这首';
  document.querySelector('.album div').style.filter='hue-rotate('+index*42+'deg)';
